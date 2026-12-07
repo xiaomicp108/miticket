@@ -26,12 +26,9 @@ SharePoint (Ticket Report.xlsx) ──► /api/data (Vercel function) ──► 
 
 The data includes store phone numbers and VM emails. Anyone with the Vercel URL can see it, so consider turning on Vercel **Deployment Protection** (password or Vercel login).
 
-## Logos
+## Logo
 
-Put these two files in `assets/` and they replace the text badges automatically:
-
-* `assets/xiaomi-logo.png` (square works best)
-* `assets/channelplay-logo.png` (wide, transparent background)
+The Mi logo is loaded from Xiaomi's own image server (`i01.appmifile.com/webfile/globalimg/mobile/logo/mi.png`, with the site's 72×72 header icon as a backup). If neither loads, an orange "Xiaomi" text badge is shown.
 
 ## Metric definitions
 
