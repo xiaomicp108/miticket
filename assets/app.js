@@ -676,7 +676,7 @@
     } catch (e) {
       S.lastCheck = new Date();
       setLive('err', 'SharePoint not reachable');
-      banner(`<b>Could not load the Ticket Report from SharePoint.</b> ${esc(e.message)}${S.payload ? ' Showing the last data loaded.' : ''} The dashboard will try again automatically in 10 minutes, or click the status pill to retry now.`, true);
+      banner(`<b>Could not load the Ticket Report from SharePoint.</b> ${esc(e.message)}${S.payload ? ' Showing the last data loaded.' : ''} The dashboard will try again automatically in 10 minutes, or click the status pill to retry now. <a href="api/data?debug=1" target="_blank" rel="noopener">See connection details</a>`, true);
       if (!S.payload) $$('.kpi-grid').forEach((k) => { k.innerHTML = '<div class="loading" style="grid-column:1/-1">No data loaded yet</div>'; });
     } finally {
       S.fetching = false;
