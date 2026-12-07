@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { buildPayload } from './_lib/transform.js';
 
 export const DEFAULT_SOURCE =
-  'https://teamchannelplay-my.sharepoint.com/:x:/g/personal/krishna_kumar2_channelplay_in/IQCyJRNmI-HVRpIhmBR7wOAWAdiktarD2aeJMk_PmkD0hfA?e=l4M7Tp&download=1';
+  'https://teamchannelplay-my.sharepoint.com/:x:/g/personal/krishna_kumar2_channelplay_in/IQCyJRNmI-HVRpIhmBR7wOAWAdiktarD2aeJMk_PmkD0hfA?e=gAPH4a&download=1';
 
 export default async function handler(req, res) {
   const source = process.env.SHAREPOINT_URL || DEFAULT_SOURCE;
