@@ -1,0 +1,80 @@
+# Xiaomi VM Ticket Dashboard (Channelplay)
+
+Live dashboard for the Xiaomi Visual Merchandising ticket program: **Ticket Performance**, **TAT** and **Inventory** pages, with sticky filters (Month, Region, Product, AOM, ZRM, VM), click-to-drill on every number, and filtered Excel downloads.
+
+## How the data flows
+
+```
+SharePoint (Ticket Report.xlsx) ──► /api/data (Vercel function) ──► dashboard (browser)
+                                     • downloads the file server-side
+                                     • converts both sheets to gzip JSON
+                                     • CDN cache 5 min
+```
+
+* The dashboard polls `/api/data` **every 10 minutes** and re-renders if the file changed (keeps your filters). Click the green **Live SharePoint connected** pill to check immediately.
+* "Data Updated Upto" is read from cell **A1** of the `Ticket Report` sheet. "Last Synced" is when the server last pulled the file.
+* **Download Report → Filtered data** builds an Excel file in the browser with the tickets and inventory that match the current filters. **Full source file** opens the SharePoint link.
+
+## Deploy on Vercel
+
+1. In Vercel, **Add New → Project → Import** `xiaomicp108/miticket`.
+2. Framework preset: **Other**. No build command and no output directory are needed.
+3. Deploy. The site is served from the repo root and `api/data.js` becomes the `/api/data` function.
+4. Optional: to point at a different file without editing code, add the environment variable `SHAREPOINT_URL` (Settings → Environment Variables) and redeploy.
+
+**The SharePoint link must be shared as "Anyone with the link can view".** If it is restricted to Channelplay accounts, SharePoint returns a sign-in page instead of the file and the dashboard shows "SharePoint not reachable".
+
+The data includes store phone numbers and VM emails. Anyone with the Vercel URL can see it, so consider turning on Vercel **Deployment Protection** (password or Vercel login).
+
+## Logos
+
+Put these two files in `assets/` and they replace the text badges automatically:
+
+* `assets/xiaomi-logo.png` (square works best)
+* `assets/channelplay-logo.png` (wide, transparent background)
+
+## Metric definitions
+
+| Metric | Rule (from `Current Ticket Status`) |
+|---|---|
+| Total created | all rows |
+| Approved | APPROVED + EXECUTION_COMPLETED + COMPLETED |
+| Rejected | REJECTED |
+| Approval pending by ZRM | PENDING_APPROVAL |
+| Approval rate | Approved ÷ Total |
+| Execution done | EXECUTION_COMPLETED + COMPLETED |
+| Execution pending | APPROVED |
+| Execution approved | COMPLETED |
+| Execution approval pending | EXECUTION_COMPLETED |
+| Execution rate | Execution done ÷ Approved |
+
+**ZRM** is not a column in the report. It is taken from `Approved By`; tickets that are not yet approved get the ZRM who usually approves that AOM's tickets.
+
+**TAT** (ageing columns count the start day as day 1, matching the sheet):
+
+* Approval: in TAT when `Approval Ageing` ≤ 2
+* Execution: in TAT when `Resolution Ageing` ≤ 15
+* Execution approval (Completed): breached when `Closer TAT Status` lists `Completed +N`; for tickets still awaiting validation, `TAT Status (Open)` is used.
+* Average days for **Completed** use `Resolution Days` (creation → execution) because the report has no validation date.
+
+**Inventory**: Total = Allocated, Deployed, Balance = Remaining, Utilized % = Deployed ÷ Allocated. Region, AOM and ZRM come from each VM's tickets (matched by VisiMax code). The Month filter does not apply to inventory. *Open demand* = issue count of approved tickets still pending execution.
+
+## Run locally
+
+```bash
+node dev-server.js "/path/to/Ticket_Report.xlsx"
+# open http://localhost:3000
+```
+
+No npm install needed; there are no dependencies.
+
+## Files
+
+| Path | Purpose |
+|---|---|
+| `index.html`, `assets/styles.css` | layout and Xiaomi theme (light/dark) |
+| `assets/app.js` | data model, filters, KPIs, tables, drill-down, auto-refresh |
+| `assets/charts.js` | SVG charts (hover tooltips, click to open tickets) |
+| `assets/xlsx-writer.js` | Excel export in the browser |
+| `api/data.js` | Vercel function: SharePoint → JSON |
+| `api/_lib/` | dependency-free .xlsx reader |

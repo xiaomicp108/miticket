@@ -1,0 +1,745 @@
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------------ config
+  const SOURCE_URL = 'https://teamchannelplay-my.sharepoint.com/:x:/g/personal/krishna_kumar2_channelplay_in/IQCyJRNmI-HVRpIhmBR7wOAWAdiktarD2aeJMk_PmkD0hfA?e=l4M7Tp&download=1';
+  const API = 'api/data';
+  const REFRESH_MS = 10 * 60 * 1000; // check SharePoint every 10 minutes
+  const TAT = { approval: 2, execution: 15, validation: 7 };
+  const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard' };
+  const FILTERS = [
+    ['month', 'Month', 'All Months'], ['region', 'Region', 'All Regions'], ['product', 'Product Name', 'All Products'],
+    ['aom', 'AOM Name', 'All AOMs'], ['zrm', 'ZRM Name', 'All ZRMs'], ['vmKey', 'VM Name', 'All VMs'],
+  ];
+
+  // ------------------------------------------------------------------ helpers
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const fmt = (n) => Number(n || 0).toLocaleString('en-IN');
+  const pct = (a, b) => (b ? (a / b) * 100 : 0);
+  const fpct = (v) => (Math.round(v * 10) / 10).toFixed(1) + '%';
+  const f1 = (v) => (v == null || isNaN(v) ? '—' : (Math.round(v * 10) / 10).toLocaleString('en-IN', { minimumFractionDigits: 1, maximumFractionDigits: 1 }));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const cssv = (k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+  const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+  const MNAME = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pad = (n) => String(n).padStart(2, '0');
+  const blank = (v) => v == null || String(v).trim() === '' || String(v).trim() === '-';
+  const clean = (v) => (blank(v) ? '' : String(v).replace(/\s+/g, ' ').trim());
+  const num = (v) => { if (typeof v === 'number') return v; if (blank(v)) return null; const n = parseFloat(String(v).replace(/,/g, '')); return isNaN(n) ? null : n; };
+  function parseDate(v) {
+    if (blank(v)) return null;
+    if (typeof v === 'number') return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+    const s = String(v).trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    const m = /^(\d{1,2})[\s\-/]+([A-Za-z]+)[\s\-/,]+(\d{2,4})/.exec(s);
+    if (m) {
+      const mo = MON[m[2].toLowerCase()] ?? MON[m[2].slice(0, 3).toLowerCase()];
+      let y = +m[3]; if (y < 100) y += 2000;
+      if (mo != null) return `${y}-${pad(mo + 1)}-${pad(m[1])}`;
+    }
+    const d = new Date(s);
+    return isNaN(d) ? null : d.toISOString().slice(0, 10);
+  }
+  const fdate = (iso) => { if (!iso) return '—'; const [y, m, d] = iso.split('-'); return `${d} ${MNAME[+m - 1]} ${y}`; };
+  const dayDiff = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86400000) : null);
+  function monthKey(label) {
+    const m = /([A-Za-z]+)[\s'’-]*(\d{2,4})/.exec(label || '');
+    if (!m) return 0;
+    const mo = MON[m[1].toLowerCase()] ?? MON[m[1].slice(0, 3).toLowerCase()];
+    let y = +m[2]; if (y < 100) y += 2000;
+    return mo == null ? 0 : y * 12 + mo;
+  }
+  const monthLabelFromISO = (iso) => (iso ? `${MNAME[+iso.slice(5, 7) - 1]} ${iso.slice(0, 4)}` : '');
+  function mode(counter) { let best = '', n = -1; for (const k in counter) if (counter[k] > n) { n = counter[k]; best = k; } return best; }
+  const bump = (o, k) => { if (k) o[k] = (o[k] || 0) + 1; };
+
+  // ------------------------------------------------------------------ state
+  const S = {
+    payload: null, hash: null, T: [], I: [], cols: [], invCols: [], upto: null,
+    f: { month: '', region: '', product: '', aom: '', zrm: '', vmKey: '' },
+    page: 'tickets', zrmSeg: 'pendAppr', fetching: false, lastCheck: null, vmLabel: {},
+  };
+  const REG = [];
+  const reg = (fn) => { REG.push(fn); return REG.length - 1; };
+  const TB = {};
+
+  // ------------------------------------------------------------------ data model
+  function processPayload(p) {
+    S.upto = parseDate(p.meta.updatedUpto) || new Date().toISOString().slice(0, 10);
+    const cols = p.tickets.cols; S.cols = cols;
+    const ix = {}; cols.forEach((c, i) => { ix[c.toLowerCase()] = i; });
+    const g = (r, name) => { const i = ix[name.toLowerCase()]; return i == null ? null : r[i]; };
+    const T = p.tickets.rows.map((r) => {
+      const created = parseDate(g(r, 'Ticket Creation Date'));
+      const month = clean(g(r, 'Month')) || monthLabelFromISO(created);
+      const vm = clean(g(r, 'VM Name')) || 'Unassigned';
+      const t = {
+        row: r, id: clean(g(r, 'Ticket ID')), month, mk: monthKey(month),
+        storeCode: clean(g(r, 'Store Code')), store: clean(g(r, 'Store Name')), city: clean(g(r, 'City')), state: clean(g(r, 'State')),
+        region: clean(g(r, 'Zone')) || 'Unmapped', vm, vmKey: vm.toUpperCase(), vmCode: clean(g(r, 'VM Code')), visi: clean(g(r, 'VM VisiMax Code')),
+        aom: clean(g(r, 'AOM Name')) || 'Unassigned', product: clean(g(r, 'Product Name')) || 'Unspecified', subject: clean(g(r, 'Ticket Subject')),
+        dup: /^y/i.test(clean(g(r, 'Duplicate'))), issues: num(g(r, 'Issue Count')) || 1, created,
+        approvedBy: clean(g(r, 'Approved By')), apprDate: parseDate(g(r, 'Approval Date')), resDate: parseDate(g(r, 'Resolution Date')),
+        resDays: num(g(r, 'Resolution Days')), status: clean(g(r, 'Current Ticket Status')).toUpperCase().replace(/\s+/g, '_'),
+        tatOpen: clean(g(r, 'TAT Status (Open)')), closer: clean(g(r, 'Closer TAT Status')),
+        apprAge: num(g(r, 'Approval Ageing (In Days)')), resAge: num(g(r, 'Resolution Ageing (In Days)')),
+        img: { Issue: clean(g(r, 'Issue Image')), Before: clean(g(r, 'Before Image')), After: clean(g(r, 'After Image')) },
+      };
+      const st = t.status;
+      t.pendAppr = st === 'PENDING_APPROVAL';
+      t.rej = st === 'REJECTED';
+      t.execPending = st === 'APPROVED';
+      t.execAppr = st === 'COMPLETED';
+      t.execApprPending = st === 'EXECUTION_COMPLETED';
+      t.execDone = t.execAppr || t.execApprPending;
+      t.approved = t.execPending || t.execDone;
+      // Ageing (sheet convention: the start day counts as day 1)
+      if (t.apprAge == null && (t.pendAppr || t.approved)) { const d = dayDiff(t.created, t.apprDate || S.upto); if (d != null) t.apprAge = d + 1; }
+      if (t.resAge == null && t.approved) { const d = dayDiff(t.apprDate, t.resDate || S.upto); if (d != null) t.resAge = d + 1; }
+      t.apprIn = (t.pendAppr || t.approved) && t.apprAge != null ? t.apprAge <= TAT.approval : null;
+      t.execIn = t.approved && t.resAge != null ? t.resAge <= TAT.execution : null;
+      t.valIn = null; t.valDays = null;
+      if (t.execAppr) {
+        t.valIn = !/(^|[(,]\s*)Completed \+/i.test(t.closer);
+      } else if (t.execApprPending) {
+        const w = /^within/i.exec(t.tatOpen), within = /\((\d+)\s*d of/i.exec(t.tatOpen), br = /breached by\s*(\d+)/i.exec(t.tatOpen);
+        if (w) { t.valIn = true; t.valDays = within ? +within[1] : null; }
+        else if (br) { t.valIn = false; t.valDays = TAT.validation + +br[1]; }
+        if (t.valDays == null) { const d = dayDiff(t.resDate, S.upto); t.valDays = d; if (t.valIn == null && d != null) t.valIn = d <= TAT.validation; }
+      }
+      t.openStage = t.pendAppr ? 'Pending Approval' : t.execPending ? 'Execution Pending' : t.execApprPending ? 'Exec. Approval Pending' : '';
+      t.openDays = t.pendAppr ? t.apprAge : t.execPending ? t.resAge : t.execApprPending ? t.valDays : null;
+      t.openBreached = t.pendAppr ? t.apprIn === false : t.execPending ? t.execIn === false : t.execApprPending ? t.valIn === false : false;
+      t.anyBreach = t.apprIn === false || t.execIn === false || t.valIn === false;
+      return t;
+    });
+    // ZRM = the approver; for tickets not yet approved, the usual approver of that AOM
+    const aomZ = {};
+    T.forEach((t) => { if (t.approvedBy) { aomZ[t.aom] = aomZ[t.aom] || {}; bump(aomZ[t.aom], t.approvedBy); } });
+    const aomZrm = {}; for (const a in aomZ) aomZrm[a] = mode(aomZ[a]);
+    T.forEach((t) => { t.zrm = t.approvedBy || aomZrm[t.aom] || 'Unassigned'; });
+    S.T = T;
+
+    // VM lookup for inventory mapping
+    const byVisi = {}, byName = {};
+    T.forEach((t) => {
+      for (const [map, key] of [[byVisi, t.visi], [byName, t.vmKey]]) {
+        if (!key) continue;
+        const o = map[key] || (map[key] = { vmKey: t.vmKey, label: t.vm, region: {}, aom: {}, zrm: {} });
+        bump(o.region, t.region); bump(o.aom, t.aom); bump(o.zrm, t.zrm);
+      }
+    });
+    const ic = p.inventory.cols; S.invCols = ic;
+    const ii = {}; ic.forEach((c, i) => { ii[c.toLowerCase()] = i; });
+    const gi = (r, name) => { const i = ii[name.toLowerCase()]; return i == null ? null : r[i]; };
+    S.vmLabel = {};
+    T.forEach((t) => { if (!S.vmLabel[t.vmKey]) S.vmLabel[t.vmKey] = t.vm; });
+    S.I = p.inventory.rows.map((r) => {
+      const name = clean(gi(r, 'VM Name')) || 'Unassigned';
+      const visi = clean(gi(r, 'VM VisiMax Code'));
+      const m = byVisi[visi] || byName[name.toUpperCase()];
+      const vmKey = m ? m.vmKey : name.toUpperCase();
+      if (!S.vmLabel[vmKey]) S.vmLabel[vmKey] = name;
+      const alloc = num(gi(r, 'Allocated')) || 0, dep = num(gi(r, 'Deployed')) || 0;
+      let rem = num(gi(r, 'Remaining')); if (rem == null) rem = alloc - dep;
+      return {
+        row: r, vmKey, vm: S.vmLabel[vmKey], visi, code: clean(gi(r, 'User Code')), email: clean(gi(r, 'Email')),
+        product: clean(gi(r, 'Product')) || 'Unspecified', alloc, dep, rem,
+        region: m ? mode(m.region) : 'Unmapped', aom: m ? mode(m.aom) : 'Unmapped', zrm: m ? mode(m.zrm) : 'Unmapped',
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ filtering
+  function passT(t, skip) {
+    const f = S.f;
+    for (const [k] of FILTERS) if (k !== skip && f[k] && t[k] !== f[k]) return false;
+    return true;
+  }
+  function passI(i, skip) {
+    const f = S.f;
+    for (const [k] of FILTERS) { if (k === 'month' || k === skip) continue; if (f[k] && i[k] !== f[k]) return false; }
+    return true;
+  }
+  const fT = () => S.T.filter((t) => passT(t));
+  const fTnoMonth = () => S.T.filter((t) => passT(t, 'month'));
+  const fI = () => S.I.filter((i) => passI(i));
+
+  function buildFilters() {
+    const host = $('#filterFields');
+    host.innerHTML = FILTERS.map(([k, label, all]) => `<div class="f-field"><label for="f-${k}">${label === 'Product Name' ? 'Product' : label === 'VM Name' ? 'VM Name' : label.replace(' Name', '')}</label><select id="f-${k}" data-k="${k}"><option value="">${all}</option></select></div>`).join('');
+    $$('select', host).forEach((s) => s.addEventListener('change', () => { S.f[s.dataset.k] = s.value; onFilter(); }));
+  }
+  function refreshFilterOptions() {
+    const regionOrder = ['North', 'East', 'West', 'South'];
+    for (const [k] of FILTERS) {
+      const vals = new Set();
+      S.T.forEach((t) => { if (passT(t, k)) vals.add(t[k]); });
+      if (k !== 'month') S.I.forEach((i) => { if (passI(i, k)) vals.add(i[k]); });
+      if (S.f[k]) vals.add(S.f[k]);
+      let list = Array.from(vals).filter((v) => v !== '' && v != null);
+      if (k === 'month') list.sort((a, b) => monthKey(b) - monthKey(a));
+      else if (k === 'region') list.sort((a, b) => ((regionOrder.indexOf(a) + 1) || 99) - ((regionOrder.indexOf(b) + 1) || 99) || a.localeCompare(b));
+      else if (k === 'vmKey') list.sort((a, b) => (S.vmLabel[a] || a).localeCompare(S.vmLabel[b] || b));
+      else list.sort((a, b) => a.localeCompare(b));
+      const sel = $('#f-' + k);
+      const first = sel.options[0].outerHTML;
+      sel.innerHTML = first + list.map((v) => `<option value="${esc(v)}">${esc(k === 'vmKey' ? (S.vmLabel[v] || v) : v)}</option>`).join('');
+      sel.value = S.f[k] || '';
+      sel.classList.toggle('set', !!S.f[k]);
+    }
+  }
+  function onFilter() { writeHash(); renderAll(); }
+  function resetFilters() { for (const k in S.f) S.f[k] = ''; onFilter(); }
+
+  // ------------------------------------------------------------------ metrics
+  const PRED = {
+    total: () => true, approved: (t) => t.approved, rej: (t) => t.rej, pendAppr: (t) => t.pendAppr,
+    execDone: (t) => t.execDone, execPending: (t) => t.execPending, execAppr: (t) => t.execAppr,
+    execApprPending: (t) => t.execApprPending, anyBreach: (t) => t.anyBreach, openBreached: (t) => t.openBreached,
+  };
+  const LABEL = {
+    total: 'Total Tickets Created', approved: 'Approved', rej: 'Rejected', pendAppr: 'Approval Pending', execDone: 'Execution Done',
+    execPending: 'Execution Pending', execAppr: 'Execution Approved', execApprPending: 'Execution Approval Pending', anyBreach: 'TAT Breached (any stage)',
+  };
+  function agg(list) {
+    const a = { total: list.length, approved: 0, rej: 0, pendAppr: 0, execDone: 0, execPending: 0, execAppr: 0, execApprPending: 0, anyBreach: 0, dup: 0 };
+    for (const t of list) {
+      if (t.approved) a.approved++; if (t.rej) a.rej++; if (t.pendAppr) a.pendAppr++; if (t.execDone) a.execDone++;
+      if (t.execPending) a.execPending++; if (t.execAppr) a.execAppr++; if (t.execApprPending) a.execApprPending++;
+      if (t.anyBreach) a.anyBreach++; if (t.dup) a.dup++;
+    }
+    a.apprRate = pct(a.approved, a.total); a.execRate = pct(a.execDone, a.approved);
+    return a;
+  }
+  function groupBy(list, key) { const m = new Map(); for (const x of list) { const k = typeof key === 'function' ? key(x) : x[key]; if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; }
+  const avg = (arr) => { const v = arr.filter((x) => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+
+  // Clickable number. getList returns tickets (or inventory rows when kind === 'inv').
+  function N(value, title, getList, display, kind) {
+    const shown = display != null ? display : fmt(value);
+    if (!value) return `<span class="num zero">${shown}</span>`;
+    const id = reg(() => (kind === 'inv' ? openInventory(title, getList()) : openTickets(title, getList())));
+    return `<span class="num" data-d="${id}" title="Open list">${shown}</span>`;
+  }
+  function filterSuffix() {
+    const parts = FILTERS.filter(([k]) => S.f[k]).map(([k]) => (k === 'vmKey' ? S.vmLabel[S.f[k]] : S.f[k]));
+    return parts.length ? ' · ' + parts.join(' · ') : '';
+  }
+
+  // ------------------------------------------------------------------ render
+  function renderAll() {
+    if (!S.payload) return;
+    REG.length = 0;
+    refreshFilterOptions();
+    const list = fT();
+    $('#vmCount').textContent = `${new Set(list.map((t) => t.vmKey)).size} VMs`;
+    renderTickets(list);
+    renderTat(list);
+    renderInventory();
+  }
+
+  function kpiTile(o) {
+    return `<div class="kpi" style="--accent:${o.accent}"><h4>${o.title}</h4><div class="v">${o.value}</div>${o.bar != null ? `<div class="bar"><i style="width:${Math.min(100, o.bar)}%"></i></div>` : ''}<div class="s">${o.sub || ''}</div></div>`;
+  }
+
+  function renderTickets(list) {
+    const a = agg(list);
+    const sfx = filterSuffix();
+    const by = (k) => () => list.filter(PRED[k]);
+    const breachOpen = (k, fld) => list.filter((t) => t[k] && t[fld] === false).length;
+    $('#kpiTickets').innerHTML = [
+      { title: 'Total Ticket Created', value: N(a.total, 'All tickets' + sfx, by('total')), accent: 'var(--s1)', sub: `${fmt(a.dup)} flagged as duplicate` },
+      { title: 'Total Ticket Approved', value: N(a.approved, 'Approved tickets' + sfx, by('approved')), accent: 'var(--s2)', sub: `${fpct(pct(a.approved, a.total))} of created` },
+      { title: 'Total Rejected', value: N(a.rej, 'Rejected tickets' + sfx, by('rej')), accent: 'var(--bad)', sub: `${fpct(pct(a.rej, a.total))} of created` },
+      { title: 'Approval Pending by ZRM', value: N(a.pendAppr, 'Approval pending' + sfx, by('pendAppr')), accent: 'var(--warn)', sub: `${fmt(breachOpen('pendAppr', 'apprIn'))} beyond ${TAT.approval}-day TAT` },
+      { title: 'Approval Rate', value: N(a.approved, 'Approved tickets' + sfx, by('approved'), fpct(a.apprRate)), accent: 'var(--brand)', bar: a.apprRate, sub: 'Approved ÷ created' },
+      { title: 'Execution Done', value: N(a.execDone, 'Execution done' + sfx, by('execDone')), accent: 'var(--s3)', sub: 'Deployed by VM (incl. validated)' },
+      { title: 'Execution Pending', value: N(a.execPending, 'Execution pending' + sfx, by('execPending')), accent: 'var(--warn)', sub: `${fmt(breachOpen('execPending', 'execIn'))} beyond ${TAT.execution}-day TAT` },
+      { title: 'Execution Approved', value: N(a.execAppr, 'Execution approved' + sfx, by('execAppr')), accent: 'var(--good)', sub: 'Validated by AOM (Completed)' },
+      { title: 'Execution Approval Pending', value: N(a.execApprPending, 'Execution approval pending' + sfx, by('execApprPending')), accent: 'var(--warn)', sub: `${fmt(breachOpen('execApprPending', 'valIn'))} beyond ${TAT.validation}-day TAT` },
+      { title: 'Execution Rate', value: N(a.execDone, 'Execution done' + sfx, by('execDone'), fpct(a.execRate)), accent: 'var(--brand)', bar: a.execRate, sub: 'Execution done ÷ approved' },
+    ].map(kpiTile).join('');
+
+    // ZRM chart
+    const seg = S.zrmSeg;
+    const zg = Array.from(groupBy(list, 'zrm').entries()).map(([z, l]) => ({ z, l, a: l.filter(PRED.approved).length, p: l.filter(PRED[seg]).length }))
+      .filter((x) => x.a || x.p).sort((x, y) => y.a - x.a);
+    barChart($('#chZrm'), {
+      categories: zg.map((x) => x.z), height: 330,
+      series: [{ name: 'Approved', color: cssv('--s2'), values: zg.map((x) => x.a) }, { name: LABEL[seg], color: cssv('--s1'), values: zg.map((x) => x.p) }],
+      onClick: (ci, si) => { const x = zg[ci]; const k = si === 1 ? seg : 'approved'; openTickets(`${x.z} · ${LABEL[k]}${sfx}`, x.l.filter(PRED[k])); },
+    });
+    // Month chart
+    const mg = Array.from(groupBy(list, 'month').entries()).sort((x, y) => monthKey(x[0]) - monthKey(y[0]));
+    const mkeys = ['total', 'approved', 'execDone'];
+    barChart($('#chMonth'), {
+      categories: mg.map((x) => x[0]), height: 330,
+      series: [
+        { name: 'Created', color: cssv('--s1'), values: mg.map((x) => x[1].length) },
+        { name: 'Approved', color: cssv('--s2'), values: mg.map((x) => x[1].filter(PRED.approved).length) },
+        { name: 'Execution Completed', color: cssv('--s3'), values: mg.map((x) => x[1].filter(PRED.execDone).length) },
+      ],
+      onClick: (ci, si) => { const [m, l] = mg[ci]; const k = mkeys[Math.max(0, si)]; openTickets(`${m} · ${si === 2 ? 'Execution Completed' : si === 1 ? 'Approved' : 'Created'}${sfx}`, l.filter(PRED[k])); },
+    });
+  }
+
+  function renderTat(list) {
+    const sfx = filterSuffix();
+    const sel = (fn) => () => list.filter(fn);
+    // Stage pairs
+    const pairs = [
+      ['Approval', 'Approved', 'approved', 'Approval Pending', 'pendAppr'],
+      ['Execution', 'Executed', 'execDone', 'Execution Pending', 'execPending'],
+      ['Execution approval', 'Execution Approved', 'execAppr', 'Execution Approval Pending', 'execApprPending'],
+    ];
+    $('#tatPairs').innerHTML = pairs.map(([h, dl, dk, pl, pk]) => {
+      const d = list.filter(PRED[dk]).length, p = list.filter(PRED[pk]).length, tot = d + p;
+      return `<div class="pair"><h4>${h}</h4><div class="row">
+        <div class="cell"><small>${dl}</small><div class="v">${N(d, dl + sfx, sel(PRED[dk]))}</div></div>
+        <div class="cell"><small>${pl}</small><div class="v">${N(p, pl + sfx, sel(PRED[pk]))}</div></div></div>
+        <div class="split">${tot ? `<i style="width:${pct(d, tot)}%;background:var(--s3)"></i><i style="flex:1;background:var(--warn)"></i>` : ''}</div>
+        <div class="cap">${fpct(pct(d, tot))} done · ${fpct(pct(p, tot))} pending</div></div>`;
+    }).join('');
+
+    // TAT compliance cards
+    const cards = [
+      ['Approved', 'approved', 'apprIn', `≤ ${TAT.approval} days from creation`],
+      ['Approval Pending', 'pendAppr', 'apprIn', `open, ${TAT.approval}-day TAT`],
+      ['Execution Completed', 'execDone', 'execIn', `≤ ${TAT.execution} days from approval`],
+      ['Execution Pending', 'execPending', 'execIn', `open, ${TAT.execution}-day TAT`],
+      ['Completed (Execution Approved)', 'execAppr', 'valIn', `≤ ${TAT.validation} days from execution`],
+      ['Execution Approval Pending', 'execApprPending', 'valIn', `open, ${TAT.validation}-day TAT`],
+    ];
+    $('#tatCards').innerHTML = cards.map(([title, k, fld, rule]) => {
+      const base = list.filter(PRED[k]);
+      const inL = () => base.filter((t) => t[fld] === true), outL = () => base.filter((t) => t[fld] === false);
+      const i = base.filter((t) => t[fld] === true).length, o = base.filter((t) => t[fld] === false).length, tot = i + o;
+      return `<div class="tatc"><div class="top"><h4>${title}</h4><span class="tot">Total ${N(base.length, title + sfx, () => base)}</span></div>
+        <div class="io"><div class="in"><small>In TAT</small><div class="v">${N(i, `${title} · In TAT${sfx}`, inL)}</div></div>
+        <div class="out"><small>Out of TAT</small><div class="v">${N(o, `${title} · Out of TAT${sfx}`, outL)}</div></div></div>
+        <div class="meter">${tot ? `<i style="width:${pct(i, tot)}%;background:var(--good)"></i><i style="flex:1;background:var(--bad)"></i>` : ''}</div>
+        <div class="pct"><b>${fpct(pct(i, tot))}</b> within TAT · ${rule}</div></div>`;
+    }).join('');
+
+    // Average days
+    const A = [
+      ['Approved', 'done', 'approved', (t) => t.apprAge, 'Creation → approval'],
+      ['Execution Completed', 'done', 'execDone', (t) => t.resAge, 'Approval → execution'],
+      ['Completed', 'done', 'execAppr', (t) => t.resDays, 'Creation → execution, validated tickets'],
+      ['Pending Approval', 'pend', 'pendAppr', (t) => t.apprAge, 'Days waiting for ZRM'],
+      ['Execution Pending', 'pend', 'execPending', (t) => t.resAge, 'Days since approval'],
+      ['Execution Approval Pending', 'pend', 'execApprPending', (t) => t.valDays, 'Days since execution'],
+    ];
+    $('#avgCards').innerHTML = A.map(([title, cls, k, fn, sub]) => {
+      const base = list.filter(PRED[k]); const v = avg(base.map(fn));
+      const sorted = () => base.slice().sort((x, y) => (fn(y) || 0) - (fn(x) || 0));
+      return `<div class="avgc ${cls}"><h4>${title}</h4><div class="v">${N(base.length, `${title} · sorted by days${sfx}`, sorted, f1(v))}<small>days</small></div><div class="s">${sub} · ${fmt(base.length)} tickets</div></div>`;
+    }).join('');
+
+    // Ageing buckets (open tickets)
+    const open = list.filter((t) => t.openStage);
+    const stages = [['Pending Approval', cssv('--s1')], ['Execution Pending', cssv('--s2')], ['Exec. Approval Pending', cssv('--s3')]];
+    const buckets = [['0–2 d', 0, 2], ['3–7 d', 3, 7], ['8–15 d', 8, 15], ['16–30 d', 16, 30], ['31–60 d', 31, 60], ['60+ d', 61, 1e9]];
+    const inB = (t, b) => t.openDays != null && t.openDays >= b[1] && t.openDays <= b[2];
+    barChart($('#chAgeing'), {
+      categories: buckets.map((b) => b[0]), stacked: true, height: 300,
+      series: stages.map(([s, c]) => ({ name: s, color: c, values: buckets.map((b) => open.filter((t) => t.openStage === s && inB(t, b)).length) })),
+      onClick: (ci, si) => { const b = buckets[ci]; const l = open.filter((t) => inB(t, b) && (si < 0 || t.openStage === stages[si][0])); openTickets(`Open tickets ageing ${b[0]}${si >= 0 ? ' · ' + stages[si][0] : ''}${sfx}`, l.sort((x, y) => y.openDays - x.openDays)); },
+    });
+    // Day-wise pending
+    const days = []; for (let d = 0; d <= 30; d++) days.push(String(d)); days.push('30+');
+    const dayOf = (t) => (t.openDays == null ? null : t.openDays > 30 ? '30+' : String(Math.max(0, t.openDays)));
+    barChart($('#chDaywise'), {
+      categories: days, stacked: true, height: 300, noRotate: true, showLabels: false,
+      series: stages.map(([s, c]) => ({ name: s, color: c, values: days.map((d) => open.filter((t) => t.openStage === s && dayOf(t) === d).length) })),
+      onClick: (ci, si) => { const d = days[ci]; const l = open.filter((t) => dayOf(t) === d && (si < 0 || t.openStage === stages[si][0])); openTickets(`Pending ${d} day(s)${si >= 0 ? ' · ' + stages[si][0] : ''}${sfx}`, l); },
+    });
+    // Month-wise TAT compliance
+    const appl = list.filter((t) => !t.rej && (t.apprIn != null));
+    const mg = Array.from(groupBy(appl, 'month').entries()).sort((x, y) => monthKey(x[0]) - monthKey(y[0]));
+    barChart($('#chTatMonth'), {
+      categories: mg.map((x) => x[0]), stacked: true, height: 300,
+      subLabels: mg.map((x) => fpct(pct(x[1].filter((t) => !t.anyBreach).length, x[1].length)) + ' in TAT'),
+      series: [
+        { name: 'Within TAT (all stages so far)', color: cssv('--good'), values: mg.map((x) => x[1].filter((t) => !t.anyBreach).length) },
+        { name: 'Breached at least one stage', color: cssv('--bad'), values: mg.map((x) => x[1].filter((t) => t.anyBreach).length) },
+      ],
+      onClick: (ci, si) => { const [m, l] = mg[ci]; openTickets(`${m} · ${si === 1 ? 'TAT breached' : si === 0 ? 'Within TAT' : 'All'}${sfx}`, si < 0 ? l : l.filter((t) => (si === 1 ? t.anyBreach : !t.anyBreach))); },
+    });
+    // ZRM breaches
+    const bk = [['Approval breach', 'apprIn', cssv('--s1')], ['Execution breach', 'execIn', cssv('--s2')], ['Exec. approval breach', 'valIn', cssv('--s3')]];
+    const zb = Array.from(groupBy(list, 'zrm').entries()).map(([z, l]) => ({ z, l, v: bk.map(([, f]) => l.filter((t) => t[f] === false).length) }))
+      .map((x) => ({ ...x, tot: x.v.reduce((a, b) => a + b, 0) })).filter((x) => x.tot).sort((a, b) => b.tot - a.tot);
+    barChart($('#chZrmBreach'), {
+      categories: zb.map((x) => x.z), horizontal: true, stacked: true,
+      series: bk.map(([n, , c], i) => ({ name: n, color: c, values: zb.map((x) => x.v[i]) })),
+      onClick: (ci, si) => { const x = zb[ci]; const l = si < 0 ? x.l.filter((t) => t.anyBreach) : x.l.filter((t) => t[bk[si][1]] === false); openTickets(`${x.z} · ${si < 0 ? 'TAT breaches' : bk[si][0]}${sfx}`, l); },
+    });
+
+    // Summary tables
+    const numCols = [
+      ['total', 'Total'], ['approved', 'Approved'], ['pendAppr', 'Appr. Pending'], ['rej', 'Rejected'], ['apprRate', 'Approval %'],
+      ['execDone', 'Exec. Done'], ['execPending', 'Exec. Pending'], ['execAppr', 'Exec. Approved'], ['execApprPending', 'Exec. Appr. Pending'], ['execRate', 'Exec. Rate'], ['anyBreach', 'TAT Breached'],
+    ];
+    const mk = (key, extra) => Array.from(groupBy(list, key).entries()).map(([name, l]) => {
+      const a = agg(l); const r = { name, _l: l, ...a };
+      if (extra) extra.forEach(([k]) => { r[k] = mode(l.reduce((o, t) => (bump(o, t[k]), o), {})); });
+      return r;
+    });
+    const tcols = (first, extra) => [{ k: 'name', label: first, type: 'text' }, ...(extra || []).map(([k, l]) => ({ k, label: l, type: 'text' })),
+      ...numCols.map(([k, l]) => ({ k, label: l, type: k.endsWith('Rate') ? 'pct' : 'num', drill: k.endsWith('Rate') ? null : (r) => [`${r.name || 'Total'} · ${LABEL[k] || l}${sfx}`, () => r._l.filter(PRED[k])] }))];
+    const footRow = (rows) => { const all = rows.flatMap((r) => r._l); return { name: 'Total', _l: all, ...agg(all) }; };
+    const zr = mk('zrm'); setTable('tblZrm', tcols('ZRM'), zr, { sort: 'total', foot: footRow(zr) });
+    const ar = mk('aom', [['zrm']]); setTable('tblAom', tcols('AOM', [['zrm', 'ZRM']]), ar, { sort: 'total', foot: footRow(ar) });
+    const vr = mk('vmKey', [['aom'], ['zrm'], ['region']]).map((r) => ({ ...r, name: S.vmLabel[r.name] || r.name }));
+    setTable('tblVm', tcols('VM', [['aom', 'AOM'], ['zrm', 'ZRM'], ['region', 'Region']]), vr, { sort: 'total', foot: footRow(vr) });
+  }
+
+  function invAgg(rows) {
+    const a = { alloc: 0, dep: 0, rem: 0 };
+    rows.forEach((r) => { a.alloc += r.alloc; a.dep += r.dep; a.rem += r.rem; });
+    a.util = pct(a.dep, a.alloc);
+    return a;
+  }
+
+  function renderInventory() {
+    const rows = fI();
+    const sfx = filterSuffix().replace(/^ · /, ' · ');
+    const a = invAgg(rows);
+    const vms = new Set(rows.map((r) => r.vmKey)).size, prods = new Set(rows.map((r) => r.product)).size;
+    const over = rows.filter((r) => r.rem < 0);
+    const allR = () => rows;
+    $('#invNote').classList.toggle('hidden', !S.f.month);
+    $('#kpiInv').innerHTML = [
+      { title: 'Total Inventory', value: N(a.alloc, 'Inventory' + sfx, allR, null, 'inv'), accent: 'var(--s1)', sub: `${fmt(vms)} VMs · ${fmt(prods)} products` },
+      { title: 'Total Deployed', value: N(a.dep, 'Deployed inventory' + sfx, () => rows.filter((r) => r.dep > 0), null, 'inv'), accent: 'var(--s3)', sub: `${fpct(a.util)} of inventory` },
+      { title: 'Balance', value: N(a.rem, 'Balance with VMs' + sfx, () => rows.filter((r) => r.rem !== 0), null, 'inv'), accent: 'var(--s2)', sub: over.length ? `${fmt(over.length)} VM-product lines over-deployed (negative balance)` : 'Stock still with VMs' },
+      { title: 'Utilized %', value: N(a.alloc, 'Inventory utilization' + sfx, allR, fpct(a.util), 'inv'), accent: 'var(--brand)', bar: a.util, sub: 'Deployed ÷ total inventory' },
+    ].map(kpiTile).join('');
+
+    // ZRM chart
+    const zg = Array.from(groupBy(rows, 'zrm').entries()).map(([z, l]) => ({ z, l, ...invAgg(l) })).sort((x, y) => y.alloc - x.alloc);
+    barChart($('#chInvZrm'), {
+      categories: zg.map((x) => x.z), height: 340, subLabels: zg.map((x) => fpct(x.util)),
+      series: [
+        { name: 'Inventory', color: cssv('--s1'), values: zg.map((x) => x.alloc) },
+        { name: 'Deployed', color: cssv('--s3'), values: zg.map((x) => x.dep) },
+        { name: 'Balance', color: cssv('--s2'), values: zg.map((x) => Math.max(0, x.rem)) },
+      ],
+      onClick: (ci) => openInventory(`${zg[ci].z} · inventory${sfx}`, zg[ci].l),
+    });
+
+    // Demand vs balance (open demand ignores Month filter, like inventory)
+    const pendT = fTnoMonth().filter((t) => t.execPending);
+    const demand = {}; pendT.forEach((t) => { demand[t.product] = (demand[t.product] || 0) + t.issues; });
+    const pg = Array.from(groupBy(rows, 'product').entries()).map(([p, l]) => ({ p, l, ...invAgg(l), d: demand[p] || 0 }));
+    Object.keys(demand).forEach((p) => { if (!pg.find((x) => x.p === p) && !S.f.product) pg.push({ p, l: [], alloc: 0, dep: 0, rem: 0, util: 0, d: demand[p] }); });
+    pg.forEach((x) => { x.gap = x.rem - x.d; });
+    const pd = pg.filter((x) => x.d || x.rem > 0).sort((x, y) => x.gap - y.gap);
+    barChart($('#chDemand'), {
+      categories: pd.map((x) => x.p), horizontal: true,
+      series: [{ name: 'Balance with VMs', color: cssv('--s2'), values: pd.map((x) => Math.max(0, x.rem)) }, { name: 'Open demand (pending execution)', color: cssv('--s1'), values: pd.map((x) => x.d) }],
+      onClick: (ci, si) => { const x = pd[ci]; if (si === 1) openTickets(`${x.p} · approved, pending execution${filterSuffix()}`, pendT.filter((t) => t.product === x.p)); else openInventory(`${x.p} · inventory${sfx}`, x.l); },
+    });
+
+    // Product utilization
+    const pu = pg.filter((x) => x.alloc > 0).sort((x, y) => x.util - y.util);
+    barChart($('#chProdUtil'), {
+      categories: pu.map((x) => x.p), horizontal: true, rowHeight: 24, legend: false,
+      series: [{ name: 'Utilized %', color: cssv('--brand'), values: pu.map((x) => x.util) }],
+      fmt: (v) => fpct(v), axisFmt: (v) => Math.round(v) + '%', labelFmt: (ci) => `${fpct(pu[ci].util)}  (${fmt(pu[ci].dep)}/${fmt(pu[ci].alloc)})`,
+      onClick: (ci) => openInventory(`${pu[ci].p} · inventory${sfx}`, pu[ci].l),
+    });
+
+    // VM utilization bands
+    const vg = Array.from(groupBy(rows, 'vmKey').entries()).map(([k, l]) => ({ k, l, ...invAgg(l) }));
+    const bands = [['No stock', (x) => x.alloc <= 0], ['0%', (x) => x.alloc > 0 && x.dep <= 0], ['1–25%', (x) => x.alloc > 0 && x.dep > 0 && x.util <= 25], ['26–50%', (x) => x.util > 25 && x.util <= 50],
+      ['51–75%', (x) => x.util > 50 && x.util <= 75], ['76–99%', (x) => x.util > 75 && x.util < 100], ['100%+', (x) => x.alloc > 0 && x.util >= 100]];
+    const bandOf = (x) => bands.findIndex(([, f]) => f(x));
+    barChart($('#chVmBands'), {
+      categories: bands.map((b) => b[0]), height: 220, legend: false,
+      series: [{ name: 'VMs', color: cssv('--s7'), values: bands.map((_, i) => vg.filter((x) => bandOf(x) === i).length) }],
+      onClick: (ci) => openInventory(`VMs with utilization ${bands[ci][0]}${sfx}`, vg.filter((x) => bandOf(x) === ci).flatMap((x) => x.l)),
+    });
+    const idle = vg.map((x) => ({ ...x, idle: x.l.reduce((s, r) => s + Math.max(0, r.rem), 0) })).filter((x) => x.idle > 0).sort((x, y) => y.idle - x.idle).slice(0, 10);
+    barChart($('#chIdle'), {
+      categories: idle.map((x) => S.vmLabel[x.k] || x.k), horizontal: true, rowHeight: 24, legend: false,
+      series: [{ name: 'Balance', color: cssv('--s2'), values: idle.map((x) => x.idle) }],
+      labelFmt: (ci) => `${fmt(idle[ci].idle)} units · ${fpct(idle[ci].util)} used`,
+      onClick: (ci) => openInventory(`${S.vmLabel[idle[ci].k] || idle[ci].k} · inventory${sfx}`, idle[ci].l),
+    });
+
+    // Product table
+    const prodRows = pg.map((x) => ({ name: x.p, _l: x.l, alloc: x.alloc, dep: x.dep, rem: x.rem, util: x.util, d: x.d, gap: x.gap, holders: new Set(x.l.filter((r) => r.rem > 0).map((r) => r.vmKey)).size }));
+    const invDrill = (k, lab) => (r) => [`${r.name} · ${lab}${sfx}`, () => (k === 'dep' ? r._l.filter((x) => x.dep > 0) : k === 'rem' ? r._l.filter((x) => x.rem !== 0) : r._l), 'inv'];
+    const pt = prodRows.reduce((o, r) => { o.alloc += r.alloc; o.dep += r.dep; o.rem += r.rem; o.d += r.d; o._l = o._l.concat(r._l); return o; }, { name: 'Total', alloc: 0, dep: 0, rem: 0, d: 0, _l: [] });
+    pt.util = pct(pt.dep, pt.alloc); pt.gap = pt.rem - pt.d; pt.holders = new Set(pt._l.filter((r) => r.rem > 0).map((r) => r.vmKey)).size;
+    setTable('tblProd', [
+      { k: 'name', label: 'Product', type: 'text' },
+      { k: 'alloc', label: 'Total Inventory', type: 'num', drill: invDrill('alloc', 'inventory') },
+      { k: 'dep', label: 'Deployed', type: 'num', drill: invDrill('dep', 'deployed') },
+      { k: 'rem', label: 'Balance', type: 'num', drill: invDrill('rem', 'balance') },
+      { k: 'util', label: 'Utilized %', type: 'pct' },
+      { k: 'd', label: 'Open Demand', type: 'num', drill: (r) => [`${r.name} · approved, pending execution${filterSuffix()}`, () => pendT.filter((t) => r.name === 'Total' || t.product === r.name)] },
+      { k: 'gap', label: 'Balance − Demand', type: 'gap' },
+      { k: 'holders', label: 'VMs holding stock', type: 'plain' },
+    ], prodRows, { sort: 'alloc', foot: pt });
+
+    // VM x product table
+    const vp = rows.map((r) => ({ name: r.vm, region: r.region, aom: r.aom, zrm: r.zrm, product: r.product, alloc: r.alloc, dep: r.dep, rem: r.rem, util: pct(r.dep, r.alloc), _l: [r],
+      status: r.rem < 0 ? 'Over-deployed' : r.alloc > 0 && r.dep === 0 ? 'Not used' : r.alloc > 0 && r.rem === 0 ? 'Fully used' : r.alloc === 0 ? 'No stock' : 'In use' }));
+    const vt = { name: 'Total', ...invAgg(rows), _l: rows }; vt.util = pct(vt.dep, vt.alloc);
+    setTable('tblVmProd', [
+      { k: 'name', label: 'VM Name', type: 'text' }, { k: 'region', label: 'Region', type: 'text' }, { k: 'aom', label: 'AOM', type: 'text' }, { k: 'zrm', label: 'ZRM', type: 'text' },
+      { k: 'product', label: 'Product', type: 'text' },
+      { k: 'alloc', label: 'Inventory', type: 'num', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''}`, () => r._l, 'inv'] },
+      { k: 'dep', label: 'Deployed', type: 'plain' }, { k: 'rem', label: 'Balance', type: 'plain' },
+      { k: 'util', label: 'Utilized %', type: 'pct' }, { k: 'status', label: 'Status', type: 'status' },
+    ], vp, { sort: 'rem', foot: vt });
+  }
+
+  // ------------------------------------------------------------------ tables
+  function setTable(id, cols, rows, opt) {
+    const prev = TB[id];
+    TB[id] = { cols, rows, foot: opt.foot, sort: prev ? prev.sort : opt.sort, dir: prev ? prev.dir : -1, q: prev ? prev.q : '' };
+    drawTable(id);
+  }
+  function pctCell(v) {
+    const c = v >= 90 ? 'var(--good)' : v >= 70 ? 'var(--warn)' : 'var(--bad)';
+    return `<span class="pctcell">${fpct(v)}<span class="pb"><i style="width:${Math.min(100, Math.max(0, v))}%;background:${c}"></i></span></span>`;
+  }
+  function cell(c, r) {
+    const v = r[c.k];
+    if (c.type === 'text') return `<td class="l">${esc(v)}</td>`;
+    if (c.type === 'pct') return `<td>${pctCell(v || 0)}</td>`;
+    if (c.type === 'plain') return `<td>${fmt(v)}</td>`;
+    if (c.type === 'gap') return `<td>${v < 0 ? `<span class="tag bad">Short ${fmt(-v)}</span>` : `<span class="tag ok">+${fmt(v)}</span>`}</td>`;
+    if (c.type === 'status') { const cls = { 'Over-deployed': 'bad', 'Not used': 'mid', 'Fully used': 'ok', 'No stock': 'grey' }[v] || 'grey'; return `<td><span class="tag ${cls}">${esc(v)}</span></td>`; }
+    if (c.drill) { const [title, fn, kind] = c.drill(r); return `<td>${N(v, title, fn, null, kind)}</td>`; }
+    return `<td>${fmt(v)}</td>`;
+  }
+  function drawTable(id) {
+    const tb = TB[id]; const host = $('#' + id);
+    const q = (tb.q || '').toLowerCase();
+    let rows = tb.rows;
+    if (q) rows = rows.filter((r) => tb.cols.some((c) => c.type === 'text' && String(r[c.k] || '').toLowerCase().includes(q)));
+    const sc = tb.cols.find((c) => c.k === tb.sort);
+    rows = rows.slice().sort((a, b) => {
+      const x = a[tb.sort], y = b[tb.sort];
+      if (sc && sc.type === 'text' || sc && sc.type === 'status') return String(x || '').localeCompare(String(y || '')) * tb.dir;
+      return ((x || 0) - (y || 0)) * tb.dir;
+    });
+    const head = tb.cols.map((c) => `<th class="${c.type === 'text' ? 'l' : ''}" data-k="${c.k}">${c.label}${tb.sort === c.k ? `<span class="ar"> ${tb.dir < 0 ? '▼' : '▲'}</span>` : ''}</th>`).join('');
+    const body = rows.length ? rows.map((r) => `<tr>${tb.cols.map((c) => cell(c, r)).join('')}</tr>`).join('') : `<tr><td class="l" colspan="${tb.cols.length}" style="text-align:center;color:var(--muted);padding:24px">No rows</td></tr>`;
+    const foot = tb.foot && !q ? `<tfoot><tr>${tb.cols.map((c, i) => (i === 0 ? '<td class="l">Total</td>' : c.type === 'text' ? '<td></td>' : c.type === 'status' ? '<td></td>' : cell(c, tb.foot))).join('')}</tr></tfoot>` : '';
+    host.innerHTML = `<table class="t"><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table>`;
+    $$('th', host).forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.k; if (tb.sort === k) tb.dir *= -1; else { tb.sort = k; tb.dir = tb.cols.find((c) => c.k === k).type === 'text' ? 1 : -1; }
+      drawTable(id);
+    }));
+  }
+
+  // ------------------------------------------------------------------ drill-down page
+  const D = { kind: 'tickets', title: '', list: [], q: '', page: 0, detail: null, per: 50 };
+  const TCOLS = [
+    ['Ticket ID', (t) => t.id], ['Month', (t) => t.month], ['Created', (t) => fdate(t.created)], ['Store', (t) => t.store], ['City', (t) => t.city],
+    ['Region', (t) => t.region], ['VM', (t) => t.vm], ['AOM', (t) => t.aom], ['ZRM', (t) => t.zrm], ['Product', (t) => t.product], ['Qty', (t) => t.issues],
+    ['Status', (t) => t.status], ['Approval Ageing', (t) => t.apprAge ?? '—'], ['Resolution Ageing', (t) => t.resAge ?? '—'], ['TAT', (t) => t],
+  ];
+  const statusTag = (s) => { const m = { COMPLETED: 'ok', EXECUTION_COMPLETED: 'ok', APPROVED: 'mid', PENDING_APPROVAL: 'mid', REJECTED: 'bad' }; return `<span class="tag ${m[s] || 'grey'}">${esc(s.replace(/_/g, ' '))}</span>`; };
+  const tatTag = (t) => (t.rej ? '<span class="tag grey">—</span>' : t.anyBreach ? '<span class="tag bad">Breached</span>' : '<span class="tag ok">Within TAT</span>');
+
+  function openTickets(title, list) {
+    Object.assign(D, { kind: 'tickets', title, list, q: '', page: 0, detail: null });
+    $('#drillSearch').value = '';
+    if (list.length === 1) { D.detail = list[0]; D.single = true; } else D.single = false;
+    showDrill();
+  }
+  function openInventory(title, list) {
+    Object.assign(D, { kind: 'inv', title, list, q: '', page: 0, detail: null, single: false });
+    $('#drillSearch').value = '';
+    showDrill();
+  }
+  function drillRows() {
+    const q = D.q.toLowerCase();
+    if (!q) return D.list;
+    if (D.kind === 'inv') return D.list.filter((r) => [r.vm, r.product, r.region, r.aom, r.zrm].join(' ').toLowerCase().includes(q));
+    return D.list.filter((t) => [t.id, t.store, t.storeCode, t.city, t.vm, t.aom, t.zrm, t.product, t.status, t.month].join(' ').toLowerCase().includes(q));
+  }
+  function showDrill() {
+    $('#drill').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    const body = $('#drillBody');
+    $('#drillBack').classList.toggle('hidden', !D.detail || D.single);
+    $('#drillSearch').classList.toggle('hidden', !!D.detail);
+    if (D.detail) {
+      const t = D.detail;
+      $('#drillTitle').textContent = `Ticket ${t.id}`;
+      $('#drillSub').textContent = `${t.store} · ${t.city} · ${t.product}${D.single ? ' · ' + D.title : ''}`;
+      const kv = S.cols.map((c, i) => {
+        let v = t.row[i]; if (/date/i.test(c)) v = parseDate(v) ? fdate(parseDate(v)) : v;
+        if (/image/i.test(c) && !blank(v)) v = `<a href="${esc(v)}" target="_blank" rel="noopener">Open image</a>`; else v = esc(blank(v) ? '—' : v);
+        return `<div>${esc(c)}</div><div>${v}</div>`;
+      }).join('') + `<div>ZRM (derived)</div><div>${esc(t.zrm)}</div><div>TAT check</div><div>Approval: ${t.apprIn == null ? '—' : t.apprIn ? 'In TAT' : 'Out of TAT'} · Execution: ${t.execIn == null ? '—' : t.execIn ? 'In TAT' : 'Out of TAT'} · Exec. approval: ${t.valIn == null ? '—' : t.valIn ? 'In TAT' : 'Out of TAT'}</div>`;
+      const imgs = Object.entries(t.img).filter(([, u]) => u).map(([k, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${k} image"></a><figcaption>${k} image <a href="${esc(u)}" target="_blank" rel="noopener">Open ↗</a></figcaption></figure>`).join('');
+      body.innerHTML = `<div class="detail"><div class="card"><div class="card-h"><h3>Ticket details</h3>${statusTag(t.status)}</div><div class="kv">${kv}</div></div>
+        <div class="card"><div class="card-h"><h3>Images</h3></div>${imgs ? `<div class="imgs">${imgs}</div>` : '<div class="hint">No images on this ticket</div>'}</div></div>`;
+      $('#drillPager').innerHTML = '';
+      return;
+    }
+    const rows = drillRows();
+    const pages = Math.max(1, Math.ceil(rows.length / D.per));
+    D.page = Math.min(D.page, pages - 1);
+    const slice = rows.slice(D.page * D.per, (D.page + 1) * D.per);
+    $('#drillTitle').textContent = D.title;
+    $('#drillSub').textContent = D.kind === 'inv'
+      ? `${fmt(rows.length)} VM-product lines · Inventory ${fmt(invAgg(rows).alloc)} · Deployed ${fmt(invAgg(rows).dep)} · Balance ${fmt(invAgg(rows).rem)}`
+      : `${fmt(rows.length)} tickets · click a row to open the ticket`;
+    if (D.kind === 'inv') {
+      body.innerHTML = `<div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr><th class="l">VM Name</th><th class="l">Region</th><th class="l">AOM</th><th class="l">ZRM</th><th class="l">Product</th><th>Inventory</th><th>Deployed</th><th>Balance</th><th>Utilized %</th></tr></thead><tbody>${
+        slice.map((r) => `<tr><td class="l">${esc(r.vm)}</td><td class="l">${esc(r.region)}</td><td class="l">${esc(r.aom)}</td><td class="l">${esc(r.zrm)}</td><td class="l">${esc(r.product)}</td><td>${fmt(r.alloc)}</td><td>${fmt(r.dep)}</td><td>${fmt(r.rem)}</td><td>${pctCell(pct(r.dep, r.alloc))}</td></tr>`).join('')}</tbody></table></div>`;
+    } else {
+      body.innerHTML = `<div class="tbl-wrap" style="max-height:none"><table class="t"><thead><tr>${TCOLS.map(([h], i) => `<th class="${i < 11 && i !== 10 ? 'l' : ''}">${h}</th>`).join('')}</tr></thead><tbody>${
+        slice.map((t, i) => `<tr data-i="${D.page * D.per + i}">${TCOLS.map(([h, fn], j) => {
+          const v = fn(t);
+          if (h === 'Status') return `<td class="l">${statusTag(v)}</td>`;
+          if (h === 'TAT') return `<td>${tatTag(v)}</td>`;
+          return `<td class="${j < 11 && j !== 10 ? 'l' : ''}">${esc(v)}</td>`;
+        }).join('')}</tr>`).join('')}</tbody></table></div>`;
+      $$('tbody tr', body).forEach((tr) => tr.addEventListener('click', () => { D.detail = rows[+tr.dataset.i]; showDrill(); $('#drillBody').scrollTop = 0; }));
+    }
+    const from = rows.length ? D.page * D.per + 1 : 0, to = Math.min(rows.length, (D.page + 1) * D.per);
+    $('#drillPager').innerHTML = `<span>${fmt(from)}–${fmt(to)} of ${fmt(rows.length)}</span><button data-p="0" ${D.page === 0 ? 'disabled' : ''}>«</button><button data-p="${D.page - 1}" ${D.page === 0 ? 'disabled' : ''}>‹</button><span>Page ${D.page + 1} / ${pages}</span><button data-p="${D.page + 1}" ${D.page >= pages - 1 ? 'disabled' : ''}>›</button><button data-p="${pages - 1}" ${D.page >= pages - 1 ? 'disabled' : ''}>»</button>`;
+    $$('button', $('#drillPager')).forEach((b) => b.addEventListener('click', () => { D.page = +b.dataset.p; showDrill(); $('#drillBody').scrollTop = 0; }));
+  }
+  function closeDrill() { $('#drill').classList.add('hidden'); document.body.style.overflow = ''; }
+  function safeName(s) { return String(s).replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, '_').slice(0, 80); }
+  function exportDrill() {
+    if (D.kind === 'inv') {
+      const rows = drillRows();
+      downloadXlsx(`${safeName(D.title)}.xlsx`, [{ name: 'Inventory', rows: [[...S.invCols, 'Region', 'AOM', 'ZRM'], ...rows.map((r) => [...r.row, r.region, r.aom, r.zrm])] }]);
+    } else {
+      const rows = D.detail ? [D.detail] : drillRows();
+      downloadXlsx(`${safeName(D.detail ? 'Ticket ' + D.detail.id : D.title)}.xlsx`, [{ name: 'Tickets', rows: [[...S.cols, 'ZRM (derived)'], ...rows.map((t) => [...t.row, t.zrm])] }]);
+    }
+  }
+
+  // ------------------------------------------------------------------ download (filtered)
+  async function downloadFiltered() {
+    if (!S.payload) return;
+    const tl = fT(), il = fI();
+    const today = new Date().toISOString().slice(0, 10);
+    const applied = FILTERS.map(([k, label]) => [label === 'Zone' ? 'Region' : label, S.f[k] ? (k === 'vmKey' ? S.vmLabel[S.f[k]] : S.f[k]) : 'All']);
+    toast('Preparing Excel file…');
+    await downloadXlsx(`Xiaomi_Ticket_Report_filtered_${today}.xlsx`, [
+      { name: 'Ticket Report', rows: [[`Data updated upto ${fdate(S.upto)}`], [], [...S.cols, 'ZRM (derived)'], ...tl.map((t) => [...t.row, t.zrm])] },
+      { name: 'Inventory', rows: [[...S.invCols, 'Region', 'AOM', 'ZRM'], ...il.map((r) => [...r.row, r.region, r.aom, r.zrm])] },
+      { name: 'Filters applied', rows: [['Filter', 'Value'], ...applied, [], ['Ticket rows', tl.length], ['Inventory rows', il.length], ['Downloaded', new Date().toLocaleString('en-IN')], ['Note', 'Month filter does not apply to Inventory']] },
+    ]);
+  }
+
+  // ------------------------------------------------------------------ live data
+  function setLive(state, text) {
+    const p = $('#livePill'); p.classList.remove('sync', 'err');
+    if (state !== 'ok') p.classList.add(state);
+    $('span', p).textContent = text;
+    const next = S.lastCheck ? new Date(S.lastCheck.getTime() + REFRESH_MS) : null;
+    p.title = (S.lastCheck ? `Last checked ${S.lastCheck.toLocaleTimeString('en-IN')} · next check ${next.toLocaleTimeString('en-IN')}. ` : '') + 'Click to check SharePoint now.';
+  }
+  function banner(html, err) { const b = $('#banner'); if (!html) { b.classList.add('hidden'); return; } b.innerHTML = html; b.classList.remove('hidden'); b.classList.toggle('err', !!err); }
+  let toastT;
+  function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
+
+  async function load(force) {
+    if (S.fetching) return;
+    S.fetching = true;
+    setLive('sync', 'Checking SharePoint…');
+    try {
+      const r = await fetch(API + (force ? `?force=${Date.now()}` : ''), { cache: force ? 'no-store' : 'no-cache' });
+      if (!r.ok) { let j = {}; try { j = await r.json(); } catch (e) { /* ignore */ } throw new Error(j.error || `Server responded ${r.status}`); }
+      const p = await r.json();
+      S.lastCheck = new Date();
+      if (p.meta.hash !== S.hash) {
+        const first = !S.hash;
+        S.hash = p.meta.hash; S.payload = p;
+        processPayload(p);
+        renderAll();
+        if (!first) toast('New data loaded from SharePoint');
+      }
+      $('#upto').textContent = fdate(S.upto);
+      const fa = new Date(p.meta.fetchedAt);
+      $('#synced').textContent = `${fa.getDate()} ${MNAME[fa.getMonth()]} ${fa.getFullYear()}, ${fa.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+      setLive('ok', 'Live SharePoint connected');
+      banner('');
+    } catch (e) {
+      S.lastCheck = new Date();
+      setLive('err', 'SharePoint not reachable');
+      banner(`<b>Could not load the Ticket Report from SharePoint.</b> ${esc(e.message)}${S.payload ? ' Showing the last data loaded.' : ''} The dashboard will try again automatically in 10 minutes, or click the status pill to retry now.`, true);
+      if (!S.payload) $$('.kpi-grid').forEach((k) => { k.innerHTML = '<div class="loading" style="grid-column:1/-1">No data loaded yet</div>'; });
+    } finally {
+      S.fetching = false;
+    }
+  }
+
+  // ------------------------------------------------------------------ URL state (shareable views)
+  function writeHash() {
+    const q = new URLSearchParams();
+    if (S.page !== 'tickets') q.set('page', S.page);
+    for (const k in S.f) if (S.f[k]) q.set(k, S.f[k]);
+    const h = q.toString();
+    history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
+  }
+  function readHash() {
+    const q = new URLSearchParams(location.hash.slice(1));
+    if (q.get('page') && PAGE_TITLES[q.get('page')]) S.page = q.get('page');
+    for (const k in S.f) if (q.get(k)) S.f[k] = q.get(k);
+  }
+  function setPage(p) {
+    S.page = p;
+    $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.page === p));
+    $$('.page').forEach((s) => s.classList.toggle('active', s.id === 'page-' + p));
+    $('#pageTitle').textContent = PAGE_TITLES[p];
+    writeHash();
+    if (S.payload) renderAll();
+  }
+
+  // ------------------------------------------------------------------ boot
+  function boot() {
+    readHash();
+    buildFilters();
+    $('#dlSource').href = SOURCE_URL;
+    $$('.tab').forEach((t) => t.addEventListener('click', () => setPage(t.dataset.page)));
+    $('#resetFilters').addEventListener('click', resetFilters);
+    $('#resetTop').addEventListener('click', resetFilters);
+    $('#livePill').addEventListener('click', () => load(true));
+    $('#themeBtn').addEventListener('click', () => {
+      const dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      try { localStorage.setItem('mi-theme', dark ? 'dark' : 'light'); } catch (e) { /* ignore */ }
+      renderAll();
+    });
+    $('#dlBtn').addEventListener('click', (e) => { e.stopPropagation(); $('#dlMenu').classList.toggle('open'); });
+    document.addEventListener('click', (e) => { if (!e.target.closest('.dl-wrap')) $('#dlMenu').classList.remove('open'); });
+    $('#dlFiltered').addEventListener('click', () => { $('#dlMenu').classList.remove('open'); downloadFiltered(); });
+    $('#zrmPendingSeg').addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      S.zrmSeg = b.dataset.v; $$('#zrmPendingSeg button').forEach((x) => x.classList.toggle('on', x === b)); renderAll();
+    });
+    $$('.tsearch[data-for]').forEach((inp) => inp.addEventListener('input', () => { const tb = TB[inp.dataset.for]; if (tb) { tb.q = inp.value; drawTable(inp.dataset.for); } }));
+    document.addEventListener('click', (e) => { const n = e.target.closest('.num[data-d]'); if (n && REG[+n.dataset.d]) REG[+n.dataset.d](); });
+    $('#drillClose').addEventListener('click', closeDrill);
+    $('#drill').addEventListener('click', (e) => { if (e.target.id === 'drill') closeDrill(); });
+    $('#drillBack').addEventListener('click', () => { D.detail = null; showDrill(); });
+    $('#drillSearch').addEventListener('input', (e) => { D.q = e.target.value; D.page = 0; showDrill(); });
+    $('#drillExport').addEventListener('click', exportDrill);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#drill').classList.contains('hidden')) { if (D.detail && !D.single) { D.detail = null; showDrill(); } else closeDrill(); } });
+    setPage(S.page);
+    $$('.kpi-grid').forEach((k) => { k.innerHTML = '<div class="loading" style="grid-column:1/-1">Loading the latest Ticket Report from SharePoint…</div>'; });
+    load(false);
+    setInterval(() => load(false), REFRESH_MS);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && S.lastCheck && Date.now() - S.lastCheck > REFRESH_MS) load(false); });
+  }
+  boot();
+})();

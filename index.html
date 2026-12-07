@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xiaomi VM Ticket Dashboard · Channelplay</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+<script>try{var t=localStorage.getItem('mi-theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-page="tickets" role="tab">
+        <svg viewBox="0 0 24 24"><path d="M6 20V10M12 20V4M18 20v-6"/></svg>Ticket Performance Dashboard</button>
+      <button class="tab" data-page="tat" role="tab">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>TAT Dashboard</button>
+      <button class="tab" data-page="inventory" role="tab">
+        <svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>Inventory Dashboard</button>
+    </nav>
+    <div class="brandrow">
+      <div class="brand">
+        <div class="logo-box">
+          <img src="assets/xiaomi-logo.png" alt="Xiaomi" onerror="this.nextElementSibling.style.display='flex';this.remove()">
+          <span class="logo-fallback">Xiaomi</span>
+        </div>
+        <div>
+          <h1 id="pageTitle">Ticket Performance Dashboard</h1>
+          <p>Visual Merchandising Program · Live &amp; fully interactive</p>
+        </div>
+      </div>
+      <div class="cp-pill">
+        <img src="assets/channelplay-logo.png" alt="Channelplay" onerror="this.nextElementSibling.style.display='inline';this.remove()">
+        <span class="cp-fallback">Channel<b>play</b></span>
+      </div>
+      <div class="actions">
+        <div class="sync-box">
+          <div><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Data Updated Upto: <b id="upto" class="hl">—</b></div>
+          <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Last Synced: <b id="synced">—</b></div>
+        </div>
+        <div class="dl-wrap">
+          <button id="dlBtn" class="hbtn"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download Report</button>
+          <div class="dl-menu" id="dlMenu">
+            <button id="dlFiltered"><b>Filtered data (Excel)</b><small>Ticket Report + Inventory with the filters you applied</small></button>
+            <a id="dlSource" target="_blank" rel="noopener"><b>Full source file</b><small>Original workbook from SharePoint</small></a>
+          </div>
+        </div>
+        <button id="livePill" class="live" title="Click to check SharePoint now"><i></i><span>Connecting to SharePoint…</span></button>
+        <button id="resetTop" class="hbtn"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset filters</button>
+        <button id="themeBtn" class="hbtn icon" title="Toggle dark mode"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="filters" id="filters">
+    <span class="f-title"><svg viewBox="0 0 24 24"><path d="M3 4h18l-7 9v6l-4 2v-8z"/></svg>Filters</span>
+    <div id="filterFields" class="f-fields"></div>
+    <span class="f-count" id="vmCount">0 VMs</span>
+    <button class="f-reset" id="resetFilters">Reset</button>
+  </div>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main>
+    <!-- PAGE 1: Ticket performance -->
+    <section class="page active" id="page-tickets">
+      <div class="kpi-grid" id="kpiTickets"></div>
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-h"><h3>ZRM wise · Approved vs Pending</h3>
+            <div class="seg" id="zrmPendingSeg">
+              <button data-v="pendAppr" class="on">Approval pending</button>
+              <button data-v="execPending">Execution pending</button>
+              <button data-v="execApprPending">Exec. approval pending</button>
+            </div>
+          </div>
+          <div class="chart" id="chZrm"></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><h3>Month wise · Created vs Approved vs Execution Completed</h3></div>
+          <div class="chart" id="chMonth"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAGE 2: TAT -->
+    <section class="page" id="page-tat">
+      <div class="sec-title">Stage status <small>Done vs pending at every stage</small></div>
+      <div class="pair-grid" id="tatPairs"></div>
+      <div class="sec-title">TAT compliance <small>Approval TAT 2 days from creation · Execution TAT 15 days from approval · Execution approval TAT 7 days from execution</small></div>
+      <div class="tat-grid" id="tatCards"></div>
+      <div class="sec-title">Average days <small>Ageing as reported in the sheet (day of the event counts as day 1)</small></div>
+      <div class="avg-grid" id="avgCards"></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-h"><h3>Open ticket ageing by stage</h3><span class="hint">Days since the stage started</span></div><div class="chart" id="chAgeing"></div></div>
+        <div class="card"><div class="card-h"><h3>Pending day-wise</h3><span class="hint">Open tickets by number of days pending</span></div><div class="chart" id="chDaywise"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-h"><h3>Month wise TAT compliance</h3><span class="hint">Tickets that met each stage TAT vs breached</span></div><div class="chart" id="chTatMonth"></div></div>
+        <div class="card"><div class="card-h"><h3>ZRM wise TAT breaches (all stages)</h3><span class="hint">Count of stage breaches per ZRM</span></div><div class="chart" id="chZrmBreach"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>ZRM wise summary</h3><input class="tsearch" data-for="tblZrm" placeholder="Search ZRM…"></div>
+        <div class="tbl-wrap" id="tblZrm"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>AOM wise summary</h3><input class="tsearch" data-for="tblAom" placeholder="Search AOM…"></div>
+        <div class="tbl-wrap" id="tblAom"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>VM wise summary</h3><input class="tsearch" data-for="tblVm" placeholder="Search VM…"></div>
+        <div class="tbl-wrap tall" id="tblVm"></div>
+      </div>
+    </section>
+
+    <!-- PAGE 3: Inventory -->
+    <section class="page" id="page-inventory">
+      <div class="note" id="invNote">Inventory is cumulative per VM and product, so the Month filter does not apply here. Region, AOM and ZRM are taken from each VM's tickets.</div>
+      <div class="kpi-grid inv" id="kpiInv"></div>
+      <div class="grid-2">
+        <div class="card"><div class="card-h"><h3>ZRM wise · Inventory vs Deployed vs Balance</h3><span class="hint">Utilized % under each ZRM</span></div><div class="chart" id="chInvZrm"></div></div>
+        <div class="card"><div class="card-h"><h3>Balance vs open demand by product</h3><span class="hint">Open demand = issue count on approved tickets not yet executed</span></div><div class="chart" id="chDemand"></div></div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-h"><h3>Product utilization %</h3><span class="hint">Deployed ÷ inventory</span></div><div class="chart" id="chProdUtil"></div></div>
+        <div class="card"><div class="card-h"><h3>VM utilization spread</h3><span class="hint">Number of VMs in each utilization band</span></div><div class="chart" id="chVmBands"></div>
+          <div class="card-h" style="margin-top:14px"><h3>Top 10 VMs holding idle balance</h3></div><div class="chart" id="chIdle"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Product wise · Inventory vs Deployed vs Balance vs Utilized</h3><input class="tsearch" data-for="tblProd" placeholder="Search product…"></div>
+        <div class="tbl-wrap" id="tblProd"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>VM &amp; product wise · Inventory vs Deployed vs Balance vs Utilized</h3><input class="tsearch" data-for="tblVmProd" placeholder="Search VM or product…"></div>
+        <div class="tbl-wrap tall" id="tblVmProd"></div>
+      </div>
+    </section>
+    <footer class="foot">Source: Ticket Report workbook on SharePoint · checked automatically every 10 minutes · Xiaomi × Channelplay VM Program</footer>
+  </main>
+</div>
+
+<!-- Drill-down page -->
+<div id="drill" class="drill hidden" role="dialog" aria-modal="true">
+  <div class="drill-panel">
+    <div class="drill-head">
+      <button id="drillBack" class="hbtn light hidden">← Back to list</button>
+      <div><h2 id="drillTitle">Tickets</h2><p id="drillSub"></p></div>
+      <div class="drill-actions">
+        <input id="drillSearch" class="tsearch" placeholder="Search in these rows…">
+        <button id="drillExport" class="hbtn light">Export (Excel)</button>
+        <button id="drillClose" class="hbtn light">✕ Close</button>
+      </div>
+    </div>
+    <div id="drillBody" class="drill-body"></div>
+    <div id="drillPager" class="pager"></div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="assets/charts.js"></script>
+<script src="assets/xlsx-writer.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

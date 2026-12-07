@@ -1,0 +1,9 @@
+{
+  "name": "miticket",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Xiaomi VM Ticket, TAT & Inventory dashboard (Channelplay)",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "scripts": { "dev": "node dev-server.js" }
+}
