@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css?v=202612091513">
+<link rel="stylesheet" href="assets/styles.css?v=202612091522">
 <script>try{var t=localStorage.getItem('mi-theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
 </head>
 <body>
@@ -22,6 +22,8 @@
         <svg viewBox="0 0 24 24"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 7v10l9 4 9-4V7"/><path d="M12 11v10"/></svg>Inventory Dashboard</button>
       <button class="tab" data-page="requirement" role="tab">
         <svg viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>Inventory Requirement</button>
+      <button class="tab" data-page="ai" role="tab">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>AI Insights</button>
     </nav>
     <div class="brandrow">
       <div class="brand">
@@ -163,6 +165,33 @@
         <div class="tbl-wrap tall" id="tblReqVm"></div>
       </div>
     </section>
+
+    <!-- PAGE 5: AI insights -->
+    <section class="page" id="page-ai">
+      <div class="ai-grid">
+        <div>
+          <div class="card ai-head"><div><h3>AI Insights</h3><p class="hint">Worked out automatically from the data under your filters · <b id="aiScope">All data</b>. Click any number to open the tickets behind it.</p></div></div>
+          <div id="aiInsights" class="ins-wrap"></div>
+          <div class="card">
+            <div class="card-h"><div><h3>Stock transfer suggestions</h3><span class="hint" id="aiTransferSub"></span></div>
+              <button class="hbtn light tbl-dl" id="aiTransferDl"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download all (Excel)</button></div>
+            <p class="hint" style="margin:0 0 8px">Moves stock from VMs holding more than their open tickets need to VMs that are short, preferring the same AOM, then ZRM, then region.</p>
+            <div class="tbl-wrap" id="aiTransfers"></div>
+          </div>
+        </div>
+        <div class="card chat">
+          <div class="card-h"><h3>Ask the dashboard</h3><span id="chatMode" class="mode">…</span></div>
+          <div id="chatLog" class="chat-log">
+            <div class="msg bot"><p>Hi! Ask me about performance, TAT, pending tickets or stock. Name a ZRM, AOM, VM, product, region or month to focus the answer, for example <i>"How is Sunil Mishra doing?"</i>. Answers follow the filters at the top.</p></div>
+          </div>
+          <div class="chips" id="chatChips">
+            <button>Give me a summary</button><button>What is going well?</button><button>What needs attention?</button>
+            <button>What should we improve?</button><button>Which tickets are overdue on TAT?</button><button>Which products are short of stock?</button>
+          </div>
+          <form id="chatForm" class="chat-form"><input id="chatInput" autocomplete="off" placeholder="Ask a question…" maxlength="1000"><button class="send" type="submit">Send</button></form>
+        </div>
+      </div>
+    </section>
     <footer class="foot">Source: Ticket Report workbook on SharePoint · checked automatically every 10 minutes · Xiaomi × Channelplay VM Program</footer>
   </main>
 </div>
@@ -185,8 +214,8 @@
 </div>
 <div id="toast" class="toast"></div>
 
-<script src="assets/charts.js?v=202612091513"></script>
-<script src="assets/xlsx-writer.js?v=202612091513"></script>
-<script src="assets/app.js?v=202612091513"></script>
+<script src="assets/charts.js?v=202612091522"></script>
+<script src="assets/xlsx-writer.js?v=202612091522"></script>
+<script src="assets/app.js?v=202612091522"></script>
 </body>
 </html>

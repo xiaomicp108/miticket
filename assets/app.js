@@ -8,7 +8,7 @@
   const TAT = { approval: 2, execution: 15, validation: 7 };
   // AOM names to report under another AOM (old name -> name to show)
   const AOM_ALIASES = { 'Mehboob Alam': 'Sourav Samanta' };
-  const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard', requirement: 'Inventory Requirement' };
+  const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard', requirement: 'Inventory Requirement', ai: 'AI Insights' };
   const FILTERS = [
     ['month', 'Month', 'All Months'], ['region', 'Region', 'All Regions'], ['product', 'Product Name', 'All Products'],
     ['aom', 'AOM Name', 'All AOMs'], ['zrm', 'ZRM Name', 'All ZRMs'], ['vmKey', 'VM Name', 'All VMs'],
@@ -246,6 +246,7 @@
     renderTat(list);
     renderInventory();
     renderRequirement();
+    renderAI();
   }
 
   function kpiTile(o) {
@@ -511,9 +512,9 @@
 
   // ------------------------------------------------------------------ inventory requirement
   // Open tickets that still need product: APPROVED (+ PENDING_APPROVAL unless "Approved only").
-  function computeRequirement() {
-    const open = fT().filter((t) => (t.execPending || (S.reqScope === 'all' && t.pendAppr)) && !(S.reqDup === 'exclude' && t.dup));
-    const inv = fI();
+  function computeRequirement(tl, il) {
+    const open = (tl || fT()).filter((t) => (t.execPending || (S.reqScope === 'all' && t.pendAppr)) && !(S.reqDup === 'exclude' && t.dup));
+    const inv = il || fI();
     const key = (vm, p) => vm + '\u0001' + p;
     const vp = new Map(); // VM x product
     const cell = (vmKey, product) => {
@@ -627,6 +628,309 @@
       { name: 'Requirement by Product', rows: [head, ...prod] },
       { name: 'Requirement by VM', rows: [['VM Name', 'Region', 'AOM', 'ZRM', 'Product', 'Open Tickets', 'Required', 'Available', 'Short', 'Status'], ...vm] },
     ];
+  }
+
+
+  // ------------------------------------------------------------------ AI insights & chat
+  // Insight items are lists of parts: plain strings, or {v, title, list, disp, kind} numbers
+  // that open the matching tickets/inventory when clicked.
+  const CREG = [];
+  function NC(value, title, getList, display, kind) {
+    const shown = display != null ? display : fmt(value);
+    if (!value) return `<span class="num zero">${shown}</span>`;
+    CREG.push(() => (kind === 'inv' ? openInventory(title, getList()) : openTickets(title, getList())));
+    return `<span class="num" data-c="${CREG.length - 1}" title="Open list">${shown}</span>`;
+  }
+  const partsHtml = (parts, nf) => parts.map((p) => (typeof p === 'string' ? esc(p) : nf(p.v, p.title, p.list, p.disp, p.kind))).join('');
+  const partsText = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.disp != null ? p.disp : fmt(p.v))).join('');
+  const num1 = (v, title, list, disp, kind) => ({ v, title, list, disp, kind });
+  function rank(list, key, k) {
+    return Array.from(groupBy(list, key).entries()).map(([name, l]) => ({ name: key === 'vmKey' ? (S.vmLabel[name] || name) : name, key: name, l }))
+      .sort((a, b) => b.l.length - a.l.length).slice(0, k);
+  }
+  const maxOf = (arr) => arr.reduce((m, v) => (v != null && v > m ? v : m), 0);
+
+  function stockTransfers(R) {
+    const out = [];
+    for (const [p, cs] of groupBy(R.cells, 'product')) {
+      const need = cs.filter((c) => c.short > 0).map((c) => ({ c, q: c.short })).sort((a, b) => b.q - a.q);
+      const give = cs.filter((c) => c.surplus > 0).map((c) => ({ c, q: c.surplus }));
+      for (const n of need) {
+        for (const lvl of ['aom', 'zrm', 'region']) {
+          if (n.q <= 0) break;
+          const donors = give.filter((g) => g.q > 0 && g.c.vmKey !== n.c.vmKey && g.c[lvl] === n.c[lvl] && g.c[lvl] !== 'Unmapped').sort((a, b) => b.q - a.q);
+          for (const g of donors) {
+            if (n.q <= 0) break;
+            const q = Math.min(n.q, g.q);
+            out.push({ product: p, from: g.c, to: n.c, q, lvl: { aom: 'Same AOM', zrm: 'Same ZRM', region: 'Same region' }[lvl] });
+            n.q -= q; g.q -= q;
+          }
+        }
+      }
+    }
+    return out.sort((a, b) => b.q - a.q);
+  }
+
+  function buildInsights(list, inv) {
+    const good = [], bad = [], act = [];
+    const out = { good, bad, act, transfers: [], R: null };
+    if (!list.length) return out;
+    const a = agg(list);
+    const F = (fn) => () => list.filter(fn);
+
+    // Approval
+    if (a.total >= 20) {
+      if (a.apprRate >= 95) good.push({ s: a.apprRate, parts: ['Approval rate is ', num1(a.approved, 'Approved tickets', F(PRED.approved), fpct(a.apprRate)), ' — almost every ticket raised by VMs gets approved.'] });
+      else if (a.apprRate < 85) bad.push({ s: 100 - a.apprRate, parts: ['Approval rate is only ', num1(a.approved, 'Approved tickets', F(PRED.approved), fpct(a.apprRate)), '; ', num1(a.rej, 'Rejected tickets', F(PRED.rej)), ' tickets were rejected.'] });
+    }
+    const apB = list.filter((t) => t.approved);
+    if (apB.length >= 20) {
+      const inT = apB.filter((t) => t.apprIn).length, p = pct(inT, apB.length), av = avg(apB.map((t) => t.apprAge));
+      if (p >= 85) good.push({ s: p, parts: [num1(inT, 'Approved within 2 days', () => apB.filter((t) => t.apprIn), fpct(p)), ` of approvals were done within the ${TAT.approval}-day TAT (average ${f1(av)} days).`] });
+      else bad.push({ s: (100 - p) * 2, parts: ['Only ', num1(inT, 'Approved within TAT', () => apB.filter((t) => t.apprIn), fpct(p)), ` of approvals met the ${TAT.approval}-day TAT; `, num1(apB.length - inT, 'Approved late', () => apB.filter((t) => t.apprIn === false)), ` were approved late (average ${f1(av)} days).`] });
+    }
+    const odA = list.filter((t) => t.pendAppr && t.apprIn === false);
+    if (odA.length) {
+      const tops = rank(odA, 'zrm', 3);
+      bad.push({ s: odA.length * 3, parts: [num1(odA.length, 'Waiting for ZRM approval beyond 2 days', () => odA), ` tickets are waiting for ZRM approval beyond ${TAT.approval} days (oldest ${maxOf(odA.map((t) => t.apprAge))} days). Most are with `,
+        ...tops.flatMap((z, i) => [i ? ', ' : '', z.name + ' (', num1(z.l.length, `${z.name} · approval overdue`, () => z.l), ')']), '.'] });
+      tops.forEach((z) => act.push({ s: z.l.length * 3, parts: [`ZRM ${z.name}: approve or reject `, num1(z.l.length, `${z.name} · approval overdue`, () => z.l), ` ticket(s) pending beyond ${TAT.approval} days.`] }));
+    }
+    // Execution
+    if (a.approved >= 20) {
+      if (a.execRate >= 75) good.push({ s: a.execRate, parts: ['Execution rate is ', num1(a.execDone, 'Execution done', F(PRED.execDone), fpct(a.execRate)), ` — ${fmt(a.execDone)} of ${fmt(a.approved)} approved tickets are deployed.`] });
+      else bad.push({ s: (100 - a.execRate) * 2, parts: ['Execution rate is only ', num1(a.execDone, 'Execution done', F(PRED.execDone), fpct(a.execRate)), '; ', num1(a.execPending, 'Execution pending', F(PRED.execPending)), ' approved tickets are still not deployed.'] });
+      const ex = list.filter((t) => t.execDone), inT = ex.filter((t) => t.execIn).length, p = pct(inT, ex.length);
+      if (ex.length >= 20) {
+        if (p >= 80) good.push({ s: p, parts: [num1(inT, 'Executed within TAT', () => ex.filter((t) => t.execIn), fpct(p)), ` of executions happened within ${TAT.execution} days of approval.`] });
+        else bad.push({ s: 100 - p, parts: ['Only ', num1(inT, 'Executed within TAT', () => ex.filter((t) => t.execIn), fpct(p)), ` of executions met the ${TAT.execution}-day TAT (average ${f1(avg(ex.map((t) => t.resAge)))} days from approval).`] });
+      }
+    }
+    const odE = list.filter((t) => t.execPending && t.execIn === false);
+    if (odE.length) {
+      bad.push({ s: odE.length * 2, parts: [num1(odE.length, 'Not executed beyond 15 days', () => odE), ` approved tickets are not executed beyond ${TAT.execution} days (average ${f1(avg(odE.map((t) => t.resAge)))} days since approval, oldest ${maxOf(odE.map((t) => t.resAge))}).`] });
+      rank(odE, 'vmKey', 5).forEach((v) => act.push({ s: v.l.length * 2, parts: [`VM ${v.name} (AOM ${v.l[0].aom}): deploy `, num1(v.l.length, `${v.name} · execution overdue`, () => v.l), ` overdue ticket(s), oldest ${maxOf(v.l.map((t) => t.resAge))} days.`] }));
+    }
+    const odV = list.filter((t) => t.execApprPending && t.valIn === false);
+    if (odV.length) {
+      const tops = rank(odV, 'aom', 3);
+      bad.push({ s: odV.length * 1.5, parts: [num1(odV.length, 'Execution approval overdue', () => odV), ` executions are waiting for AOM approval beyond ${TAT.validation} days. Most are with `, ...tops.flatMap((z, i) => [i ? ', ' : '', z.name + ' (', num1(z.l.length, `${z.name} · execution approval overdue`, () => z.l), ')']), '.'] });
+      tops.forEach((z) => act.push({ s: z.l.length * 1.5, parts: [`AOM ${z.name}: check and approve `, num1(z.l.length, `${z.name} · execution approval overdue`, () => z.l), ` execution(s) pending beyond ${TAT.validation} days.`] }));
+    }
+    // ZRM comparison
+    const zs = Array.from(groupBy(list, 'zrm').entries()).map(([z, l]) => ({ z, l, ...agg(l) })).filter((x) => x.approved >= 50 && x.z !== 'Unassigned').sort((x, y) => y.execRate - x.execRate);
+    if (zs.length >= 3) {
+      const b = zs[0], w = zs[zs.length - 1];
+      good.push({ s: b.execRate, parts: [`ZRM ${b.z} leads on execution: `, num1(b.execDone, `${b.z} · execution done`, () => b.l.filter(PRED.execDone), fpct(b.execRate)), ' of approved tickets deployed.'] });
+      if (w.execRate < b.execRate - 10) bad.push({ s: (b.execRate - w.execRate) * 1.5, parts: [`ZRM ${w.z} trails at `, num1(w.execDone, `${w.z} · execution done`, () => w.l.filter(PRED.execDone), fpct(w.execRate)), ' execution rate, with ', num1(w.execPending, `${w.z} · execution pending`, () => w.l.filter(PRED.execPending)), ' tickets still to deploy.'] });
+    }
+    // Month trend (approval TAT compliance)
+    const months = Array.from(groupBy(list.filter((t) => t.approved), 'month').entries()).filter(([, l]) => l.length >= 30).sort((x, y) => monthKey(x[0]) - monthKey(y[0]));
+    if (months.length >= 2) {
+      const [m1, l1] = months[months.length - 2], [m2, l2] = months[months.length - 1];
+      const p1 = pct(l1.filter((t) => t.apprIn).length, l1.length), p2 = pct(l2.filter((t) => t.apprIn).length, l2.length);
+      if (p2 - p1 >= 5) good.push({ s: p2 - p1, parts: [`Approval TAT compliance improved from ${fpct(p1)} in ${m1} to `, num1(l2.length, `${m2} · approved`, () => l2, fpct(p2)), ` in ${m2}.`] });
+      else if (p1 - p2 >= 5) bad.push({ s: (p1 - p2) * 2, parts: [`Approval TAT compliance dropped from ${fpct(p1)} in ${m1} to `, num1(l2.length, `${m2} · approved`, () => l2, fpct(p2)), ` in ${m2}.`] });
+    }
+    // Rejections by VM
+    const rv = Array.from(groupBy(list, 'vmKey').entries()).map(([k, l]) => ({ name: S.vmLabel[k] || k, l, r: l.filter((t) => t.rej) }))
+      .filter((x) => x.l.length >= 10 && pct(x.r.length, x.l.length) >= 20).sort((x, y) => y.r.length - x.r.length);
+    if (rv.length) {
+      bad.push({ s: rv.length * 4, parts: [`${rv.length} VM(s) have 20% or more of their tickets rejected, which points to ticket-quality issues.`] });
+      rv.slice(0, 3).forEach((x) => act.push({ s: x.r.length * 2, parts: [`Coach VM ${x.name} on ticket quality: `, num1(x.r.length, `${x.name} · rejected`, () => x.r), ` of ${fmt(x.l.length)} tickets were rejected.`] }));
+    }
+    if (a.dup >= 5 && pct(a.dup, a.total) >= 1) act.push({ s: a.dup, parts: ['Close duplicate tickets: ', num1(a.dup, 'Duplicate tickets', F((t) => t.dup)), ' are flagged as duplicates and inflate pending counts and stock requirement.'] });
+    const unm = list.filter((t) => t.region === 'Unmapped');
+    if (unm.length) act.push({ s: unm.length / 2, parts: ['Update the Zone for ', num1(unm.length, 'Tickets without Zone', () => unm), ' tickets with no Region, so they show up correctly in region views.'] });
+
+    // Inventory
+    const R = computeRequirement(list, inv); out.R = R;
+    const tot = R.products.reduce((o, p) => { o.req += p.req; o.bal += p.bal; o.short += p.short; return o; }, { req: 0, bal: 0, short: 0 });
+    if (tot.req) {
+      const cov = pct(tot.req - tot.short, tot.req);
+      const shortCells = R.cells.filter((c) => c.short > 0);
+      if (cov >= 90) good.push({ s: cov, parts: ['VMs already hold ', num1(tot.req, 'Open tickets', () => R.open, fpct(cov)), ' of the stock needed for their open tickets.'] });
+      else bad.push({ s: (100 - cov) * 2, parts: ['Only ', num1(tot.req, 'Open tickets', () => R.open, fpct(cov)), ' of the stock needed for open tickets is with the right VM: ', num1(tot.short, 'Tickets where VM is short', () => shortCells.flatMap((c) => c.tickets)), ` units short at VM level, while VMs hold ${fmt(tot.bal)} units in total.`] });
+      R.products.filter((p) => p.net < 0).sort((x, y) => x.net - y.net).forEach((p) => act.push({ s: -p.net * 2, parts: [`Procure ${p.name}: `, num1(-p.net, `${p.name} · open tickets`, () => p.cells.flatMap((c) => c.tickets)), ` unit(s) more than all VMs hold together (need ${fmt(p.req)}, have ${fmt(p.bal)}).`] }));
+      const covered = R.products.filter((p) => p.req > 0 && p.short === 0);
+      if (covered.length) good.push({ s: covered.length, parts: [`${covered.length} product(s) are fully covered by the VMs who need them: ${covered.map((p) => p.name).join(', ')}.`] });
+      const tr = stockTransfers(R); out.transfers = tr;
+      if (tr.length) {
+        const moved = tr.reduce((x, t) => x + t.q, 0);
+        act.push({ s: moved / 2, parts: [`Rebalance stock: ${fmt(moved)} units can move from VMs with surplus to VMs that are short (same AOM, ZRM or region) — see Stock transfer suggestions on the AI Insights page.`] });
+      }
+    }
+    const vg = Array.from(groupBy(inv, 'vmKey').entries()).map(([k, l]) => ({ k, l, ...invAgg(l) }));
+    const idle = vg.filter((x) => x.alloc > 0 && x.dep === 0);
+    if (idle.length) bad.push({ s: idle.length * 2, parts: [`${idle.length} VM(s) have not deployed any of their `, num1(idle.reduce((x, v) => x + v.alloc, 0), 'VMs with zero deployment', () => idle.flatMap((v) => v.l), null, 'inv'), ' allocated units.'] });
+    const ia = invAgg(inv);
+    if (ia.alloc >= 50) {
+      if (ia.util >= 60) good.push({ s: ia.util, parts: ['Inventory utilization is ', num1(ia.alloc, 'Inventory', () => inv, fpct(ia.util), 'inv'), ' of allocated stock.'] });
+      else bad.push({ s: (60 - ia.util), parts: ['Inventory utilization is only ', num1(ia.alloc, 'Inventory', () => inv, fpct(ia.util), 'inv'), `; ${fmt(ia.rem)} units are still with VMs.`] });
+    }
+    [good, bad, act].forEach((arr) => arr.sort((x, y) => y.s - x.s));
+    return out;
+  }
+
+  function renderAI() {
+    const host = $('#aiInsights'); if (!host) return;
+    const list = fT(), inv = fI();
+    const I = buildInsights(list, inv);
+    S.aiLast = I;
+    const block = (cls, title, items, ordered) => `<div class="ins ${cls}"><h3>${title}<span>${items.length}</span></h3>${items.length
+      ? `<${ordered ? 'ol' : 'ul'}>${items.map((it) => `<li>${partsHtml(it.parts, N)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '<p class="hint">Nothing to flag for the current filters.</p>'}</div>`;
+    host.innerHTML = block('good', "What's going well", I.good) + block('bad', 'Needs attention', I.bad) + block('act', 'Recommended actions', I.act, true);
+    const tr = I.transfers;
+    const tsum = tr.reduce((x, t) => x + t.q, 0);
+    $('#aiTransferSub').textContent = tr.length ? `${fmt(tr.length)} moves · ${fmt(tsum)} units · showing the largest 25` : 'No transfers needed for the current filters';
+    $('#aiTransfers').innerHTML = tr.length ? `<table class="t"><thead><tr><th class="l">Product</th><th class="l">From VM (surplus)</th><th class="l">To VM (short)</th><th>Qty</th><th class="l">Match</th><th class="l">Region</th></tr></thead><tbody>${
+      tr.slice(0, 25).map((t) => `<tr><td class="l">${esc(t.product)}</td><td class="l">${esc(t.from.vm)}<small class="sub"> · ${esc(t.from.aom)}</small></td><td class="l">${esc(t.to.vm)}<small class="sub"> · ${esc(t.to.aom)}</small></td><td>${N(t.q, `${t.to.vm} · ${t.product} · open tickets`, () => t.to.tickets)}</td><td class="l"><span class="tag ${t.lvl === 'Same AOM' ? 'ok' : 'mid'}">${t.lvl}</span></td><td class="l">${esc(t.to.region)}</td></tr>`).join('')}</tbody></table>` : '';
+    $('#aiScope').textContent = filterSuffix().replace(/^ · /, '') || 'All data';
+  }
+  function exportTransfers() {
+    const tr = (S.aiLast && S.aiLast.transfers) || [];
+    downloadXlsx(`Stock_transfer_suggestions_${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: 'Transfers', rows: [
+      ['Product', 'From VM (surplus)', 'From AOM', 'To VM (short)', 'To AOM', 'To ZRM', 'Region', 'Qty', 'Match'],
+      ...tr.map((t) => [t.product, t.from.vm, t.from.aom, t.to.vm, t.to.aom, t.to.zrm, t.to.region, t.q, t.lvl])] }]);
+  }
+
+  // ---------- chat
+  const CHAT = { history: [], mode: null, busy: false };
+  const ENT_TYPES = [['vmKey', 'VM'], ['aom', 'AOM'], ['zrm', 'ZRM'], ['product', 'Product'], ['region', 'Region'], ['month', 'Month']];
+  function findEntity(ql) {
+    let best = null;
+    for (const [type, label] of ENT_TYPES) {
+      const vals = new Set(S.T.map((t) => t[type]));
+      for (const v of vals) {
+        const name = type === 'vmKey' ? (S.vmLabel[v] || v) : v;
+        if (!name || name.length < 3 || /^(unassigned|unmapped|unspecified)$/i.test(name)) continue;
+        const n = name.toLowerCase();
+        const re = new RegExp('(^|[^a-z])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z])');
+        if (re.test(ql) && (!best || n.length > best.name.length)) best = { type, label, key: v, name };
+      }
+    }
+    return best;
+  }
+  function statsLine(list, nf) {
+    const a = agg(list);
+    return partsHtml(['Tickets ', num1(a.total, 'Tickets', () => list), ' · Approved ', num1(a.approved, 'Approved', () => list.filter(PRED.approved)), ` (${fpct(a.apprRate)})`,
+      ' · Rejected ', num1(a.rej, 'Rejected', () => list.filter(PRED.rej)), ' · Approval pending ', num1(a.pendAppr, 'Approval pending', () => list.filter(PRED.pendAppr)),
+      ' · Executed ', num1(a.execDone, 'Execution done', () => list.filter(PRED.execDone)), ` (${fpct(a.execRate)})`, ' · Execution pending ', num1(a.execPending, 'Execution pending', () => list.filter(PRED.execPending)),
+      ' · Exec. approval pending ', num1(a.execApprPending, 'Execution approval pending', () => list.filter(PRED.execApprPending))], nf);
+  }
+  function localAnswer(q) {
+    const ql = q.toLowerCase();
+    const ent = findEntity(ql);
+    let list = fT(), inv = fI(), scope = filterSuffix().replace(/^ · /, '') || 'all data';
+    if (ent) { list = list.filter((t) => t[ent.type] === ent.key); inv = ent.type === 'month' ? inv : inv.filter((i) => i[ent.type] === ent.key); scope = `${ent.label} ${ent.name}`; }
+    if (!list.length) return `<p>I couldn't find any tickets for <b>${esc(scope)}</b> with the current filters.</p>`;
+    const I = buildInsights(list, inv);
+    const sec = (title, items, k) => (items.length ? `<h4>${title}</h4><ul>${items.slice(0, k).map((it) => `<li>${partsHtml(it.parts, NC)}</li>`).join('')}</ul>` : '');
+    const has = (re) => re.test(ql);
+    const wGood = has(/good|well|strength|positive|best|doing/), wBad = has(/bad|problem|issue|concern|worst|weak|risk|attention|wrong|poor|doing/);
+    const wAct = has(/improv|suggest|action|recommend|should|fix|plan|next|focus|what to do|how to/);
+    const wInv = has(/inventor|stock|shortage|short|procure|transfer|requirement|balance|deploy|utili/);
+    const wTat = has(/\btat\b|breach|delay|late|overdue|ageing|aging|days|pending/);
+    let h = `<p class="scope">Scope: <b>${esc(scope)}</b></p><p>${statsLine(list, NC)}</p>`;
+    let any = false;
+    if (wTat) {
+      any = true;
+      const st = [['Approval', list.filter((t) => t.approved || t.pendAppr), 'apprIn', TAT.approval], ['Execution', list.filter((t) => t.approved), 'execIn', TAT.execution], ['Execution approval', list.filter((t) => t.execAppr || t.execApprPending), 'valIn', TAT.validation]];
+      h += `<h4>TAT</h4><ul>${st.map(([n, b, f, d]) => { const i = b.filter((t) => t[f] === true), o = b.filter((t) => t[f] === false);
+        return `<li>${partsHtml([`${n} (${d} days): `, num1(i.length, `${n} · in TAT`, () => i), ` in TAT (${fpct(pct(i.length, i.length + o.length))}), `, num1(o.length, `${n} · out of TAT`, () => o), ' out of TAT'], NC)}</li>`; }).join('')}</ul>`;
+      const open = list.filter((t) => t.openBreached);
+      if (open.length) h += `<p>${partsHtml(['Open tickets already past their TAT: ', num1(open.length, 'Open tickets past TAT', () => open), '.'], NC)}</p>`;
+    }
+    if (wInv && I.R) {
+      any = true;
+      const t = I.R.products.reduce((o, p) => { o.req += p.req; o.bal += p.bal; o.short += p.short; return o; }, { req: 0, bal: 0, short: 0 });
+      h += `<h4>Stock for open tickets</h4><p>${partsHtml(['Required ', num1(t.req, 'Open tickets', () => I.R.open), ` · available with VMs ${fmt(t.bal)} · short at VM level `, num1(t.short, 'Tickets where VM is short', () => I.R.cells.filter((c) => c.short > 0).flatMap((c) => c.tickets))], NC)}</p>`;
+      const shortP = I.R.products.filter((p) => p.short > 0).sort((x, y) => y.short - x.short).slice(0, 5);
+      if (shortP.length) h += `<ul>${shortP.map((p) => `<li>${partsHtml([`${p.name}: need ${fmt(p.req)}, VMs hold ${fmt(p.bal)}, short at VM level `, num1(p.short, `${p.name} · VM short`, () => p.cells.filter((c) => c.short > 0).flatMap((c) => c.tickets)), ` → ${p.status}`], NC)}</li>`).join('')}</ul>`;
+      if (I.transfers.length) h += `<p>Top transfers: ${I.transfers.slice(0, 3).map((x) => `${fmt(x.q)} × ${esc(x.product)} from ${esc(x.from.vm)} to ${esc(x.to.vm)}`).join('; ')}.</p>`;
+    }
+    if (wGood) { any = true; h += sec("What's going well", I.good, 5); }
+    if (wBad) { any = true; h += sec('Needs attention', I.bad, 5); }
+    if (wAct) { any = true; h += sec('Suggested actions', I.act, 6); }
+    if (!any) h += sec('Needs attention', I.bad, 3) + sec('Suggested actions', I.act, 4) + sec("What's going well", I.good, 2);
+    return h;
+  }
+  function buildContext(q) {
+    const list = fT(), inv = fI();
+    const I = S.aiLast || buildInsights(list, inv);
+    const row = (name, l) => { const a = agg(l); return [name, a.total, a.approved, a.pendAppr, a.rej, a.execDone, a.execPending, a.execAppr, a.execApprPending, Math.round(a.apprRate), Math.round(a.execRate), l.filter((t) => t.openBreached).length]; };
+    const tab = (key) => Array.from(groupBy(list, key).entries()).map(([k, l]) => row(key === 'vmKey' ? (S.vmLabel[k] || k) : k, l));
+    const ctx = {
+      dataUpto: S.upto, filters: Object.fromEntries(FILTERS.map(([k, l]) => [l, S.f[k] ? (k === 'vmKey' ? S.vmLabel[S.f[k]] : S.f[k]) : 'All'])),
+      definitions: { TAT: 'approval 2 days from creation; execution 15 days from approval; execution approval (AOM validation) 7 days from execution', statuses: 'PENDING_APPROVAL (ZRM), REJECTED, APPROVED (awaiting VM execution), EXECUTION_COMPLETED (awaiting AOM approval), COMPLETED' },
+      tableColumns: ['name', 'total', 'approved', 'approvalPending', 'rejected', 'executionDone', 'executionPending', 'executionApproved', 'executionApprovalPending', 'approvalRate%', 'executionRate%', 'openTicketsPastTAT'],
+      overall: row('All', list), byZRM: tab('zrm'), byAOM: tab('aom'), byRegion: tab('region'), byMonth: tab('month'), byProduct: tab('product'),
+      topVMsByOpenPastTAT: Array.from(groupBy(list.filter((t) => t.openBreached), 'vmKey').entries()).sort((x, y) => y[1].length - x[1].length).slice(0, 15).map(([k, l]) => [S.vmLabel[k] || k, l[0].aom, l[0].zrm, l.length]),
+      inventoryRequirement: I.R ? I.R.products.map((p) => ({ product: p.name, required: p.req, availableWithVMs: p.bal, shortAtVMLevel: p.short, action: p.status })) : [],
+      inventory: invAgg(inv),
+      stockTransfers: I.transfers.slice(0, 12).map((t) => `${t.q} x ${t.product}: ${t.from.vm} -> ${t.to.vm} (${t.lvl})`),
+      insights: { good: I.good.map((x) => partsText(x.parts)), needsAttention: I.bad.map((x) => partsText(x.parts)), actions: I.act.map((x) => partsText(x.parts)) },
+    };
+    const ent = findEntity(q.toLowerCase());
+    if (ent) {
+      const l = list.filter((t) => t[ent.type] === ent.key), il = ent.type === 'month' ? inv : inv.filter((i) => i[ent.type] === ent.key);
+      const E = buildInsights(l, il);
+      ctx.focus = { type: ent.label, name: ent.name, stats: row(ent.name, l), good: E.good.map((x) => partsText(x.parts)), needsAttention: E.bad.map((x) => partsText(x.parts)), actions: E.act.map((x) => partsText(x.parts)) };
+      if (ent.type !== 'vmKey') ctx.focus.vms = Array.from(groupBy(l, 'vmKey').entries()).map(([k, x]) => row(S.vmLabel[k] || k, x));
+    }
+    return ctx;
+  }
+  function md(text) {
+    const lines = esc(text).split(/\n/);
+    let h = '', inList = false;
+    const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
+    for (const ln of lines) {
+      const li = /^\s*(?:[-*•]|\d+[.)])\s+(.*)/.exec(ln);
+      if (li) { if (!inList) { h += '<ul>'; inList = true; } h += `<li>${inline(li[1])}</li>`; continue; }
+      if (inList) { h += '</ul>'; inList = false; }
+      const hd = /^\s*#{1,4}\s+(.*)/.exec(ln);
+      if (hd) h += `<h4>${inline(hd[1])}</h4>`; else if (ln.trim()) h += `<p>${inline(ln)}</p>`;
+    }
+    if (inList) h += '</ul>';
+    return h;
+  }
+  function chatAdd(role, html) {
+    const box = $('#chatLog');
+    const d = document.createElement('div'); d.className = 'msg ' + role; d.innerHTML = html;
+    box.appendChild(d); box.scrollTop = box.scrollHeight;
+    return d;
+  }
+  function setChatMode(mode) {
+    CHAT.mode = mode;
+    const b = $('#chatMode');
+    b.textContent = mode === 'claude' ? 'Claude AI' : 'Built-in analyst';
+    b.className = 'mode ' + mode;
+    b.title = mode === 'claude' ? 'Answers are written by Claude from the dashboard data' : 'Answers come from the dashboard\'s own analysis. Add ANTHROPIC_API_KEY in Vercel to switch to Claude.';
+  }
+  async function probeChat() {
+    try { const r = await fetch('api/chat', { cache: 'no-store' }); const j = await r.json(); setChatMode(j.enabled ? 'claude' : 'local'); }
+    catch (e) { setChatMode('local'); }
+  }
+  async function ask(q) {
+    q = (q || '').trim(); if (!q || CHAT.busy) return;
+    if (!S.payload) { chatAdd('bot', '<p>Data is still loading, please try again in a moment.</p>'); return; }
+    CHAT.busy = true; $('#chatInput').value = '';
+    chatAdd('user', `<p>${esc(q)}</p>`);
+    if (CHAT.mode === 'claude') {
+      const wait = chatAdd('bot', '<p class="typing">Analysing the data…</p>');
+      try {
+        const r = await fetch('api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, context: buildContext(q), history: CHAT.history.slice(-6) }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+        wait.innerHTML = md(j.answer);
+        CHAT.history.push({ role: 'user', content: q }, { role: 'assistant', content: j.answer });
+      } catch (e) {
+        wait.innerHTML = `<p class="hint">Claude is not reachable (${esc(e.message)}). Here is the built-in analysis instead:</p>` + localAnswer(q);
+      }
+    } else {
+      chatAdd('bot', localAnswer(q));
+    }
+    CHAT.busy = false;
   }
 
   // ------------------------------------------------------------------ tables
@@ -897,6 +1201,11 @@
     });
     segBind('#reqScope', 'reqScope'); segBind('#reqDup', 'reqDup');
     $('#reqExport').addEventListener('click', () => downloadXlsx(`Xiaomi_Inventory_Requirement_${new Date().toISOString().slice(0, 10)}.xlsx`, requirementSheets()));
+    $('#chatForm').addEventListener('submit', (e) => { e.preventDefault(); ask($('#chatInput').value); });
+    $$('#chatChips button').forEach((b) => b.addEventListener('click', () => ask(b.textContent)));
+    $('#aiTransferDl').addEventListener('click', exportTransfers);
+    document.addEventListener('click', (e) => { const n = e.target.closest('.num[data-c]'); if (n && CREG[+n.dataset.c]) CREG[+n.dataset.c](); });
+    probeChat();
     $$('[data-export]').forEach((b) => b.addEventListener('click', () => exportTable(b.dataset.export, b.dataset.name)));
     $$('.tsearch[data-for]').forEach((inp) => inp.addEventListener('input', () => { const tb = TB[inp.dataset.for]; if (tb) { tb.q = inp.value; drawTable(inp.dataset.for); } }));
     document.addEventListener('click', (e) => { const n = e.target.closest('.num[data-d]'); if (n && REG[+n.dataset.d]) REG[+n.dataset.d](); });

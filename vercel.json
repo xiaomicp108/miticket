@@ -1,9 +1,31 @@
 {
   "functions": {
-    "api/data.js": { "maxDuration": 30, "memory": 1024 }
+    "api/data.js": {
+      "maxDuration": 30,
+      "memory": 1024
+    },
+    "api/chat.js": {
+      "maxDuration": 60
+    }
   },
   "headers": [
-    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }] },
-    { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
   ]
 }

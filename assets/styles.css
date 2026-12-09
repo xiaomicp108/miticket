@@ -246,3 +246,37 @@ table.t tfoot td { position: sticky; bottom: 0; background: var(--card-2); font-
 
 .tbl-tools { display: flex; align-items: center; gap: 8px; }
 .tbl-dl { height: 30px; font-size: 12.5px; }
+
+/* ---------- AI page ---------- */
+.ai-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ai-head h3 { margin: 0 0 4px; font-size: 16px; }
+.ai-head p { margin: 0; }
+.ins-wrap { display: grid; gap: 12px; margin-bottom: 14px; }
+.ins { background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--c); border-radius: 10px; padding: 12px 16px; box-shadow: var(--shadow); }
+.ins.good { --c: var(--good); } .ins.bad { --c: var(--bad); } .ins.act { --c: var(--brand); }
+.ins h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.ins h3 span { font-size: 11px; background: var(--card-2); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+.ins ul, .ins ol { margin: 0; padding-left: 20px; }
+.ins li { margin: 6px 0; line-height: 1.5; font-size: 13px; }
+.ins .num, .msg .num { font-weight: 700; }
+small.sub { color: var(--muted); }
+.chat { position: sticky; top: 72px; display: flex; flex-direction: column; height: calc(100vh - 96px); min-height: 520px; margin-bottom: 0; }
+.mode { font-size: 11.5px; font-weight: 700; border-radius: 999px; padding: 3px 10px; background: var(--card-2); color: var(--muted); border: 1px solid var(--border); }
+.mode.claude { background: var(--brand-soft); color: var(--brand-2); border-color: var(--brand); }
+.chat-log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px 10px; }
+.msg { max-width: 92%; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; }
+.msg p { margin: 0 0 6px; } .msg p:last-child { margin-bottom: 0; }
+.msg h4 { margin: 8px 0 4px; font-size: 13px; }
+.msg ul { margin: 4px 0; padding-left: 18px; } .msg li { margin: 3px 0; }
+.msg.user { align-self: flex-end; background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
+.msg.bot { align-self: flex-start; background: var(--card-2); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.msg .scope { font-size: 12px; color: var(--muted); }
+.msg .typing { color: var(--muted); animation: pulse 1.2s infinite; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; border-top: 1px solid var(--border); }
+.chips button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 999px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+.chips button:hover { border-color: var(--brand); color: var(--brand-2); }
+.chat-form { display: flex; gap: 8px; }
+.chat-form input { flex: 1; height: 38px; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; font: inherit; background: var(--card); color: var(--text); }
+.chat-form input:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
+.send { height: 38px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 700; cursor: pointer; }
+@media (max-width: 1250px) { .ai-grid { grid-template-columns: minmax(0, 1fr); } .chat { position: static; height: 620px; } }

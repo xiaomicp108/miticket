@@ -60,6 +60,13 @@ The Mi logo is loaded from Xiaomi's own image server (`i01.appmifile.com/webfile
 
 **Inventory Requirement** (4th page): requirement = Issue Count on tickets not yet executed (APPROVED, plus PENDING_APPROVAL unless "Approved only" is chosen; duplicates can be excluded). Available = positive Remaining balance with VMs. Because one VM's stock cannot serve another VM's tickets, shortfall is computed per VM × product: *Short at VM level* = Σ max(0, required − available). *To procure* = products where total available is below total required. Action: **Covered** (no VM short), **Rebalance** (enough stock overall, held by the wrong VMs), **Procure** (total stock below requirement).
 
+## AI Insights page
+
+* **Insights** (always on, no key needed): "What's going well", "Needs attention" and "Recommended actions" are worked out in the browser from the filtered data — approval/execution rates and TAT, overdue tickets by ZRM/AOM/VM, month trend, rejection-heavy VMs, duplicates, missing zones, stock coverage, products to procure and idle stock. Every number opens its tickets.
+* **Stock transfer suggestions**: matches VMs that are short of a product with VMs holding surplus of the same product (same AOM first, then ZRM, then region). Downloadable.
+* **Ask the dashboard** chat: by default a built-in analyst answers questions about a named ZRM / AOM / VM / product / region / month (summary, good, bad, improvements, TAT, stock).
+* **Claude-powered answers (optional)**: add `ANTHROPIC_API_KEY` in Vercel → Settings → Environment Variables and redeploy. The chat badge switches to "Claude AI" and questions are answered by Claude from a summary of the filtered data (`api/chat.js`; default model `claude-sonnet-5-5`, override with `ANTHROPIC_MODEL`). Each question is a paid API call, and anyone who can open the site can use it, so keep Deployment Protection on.
+
 ## Run locally
 
 ```bash
@@ -78,4 +85,5 @@ No npm install needed; there are no dependencies.
 | `assets/charts.js` | SVG charts (hover tooltips, click to open tickets) |
 | `assets/xlsx-writer.js` | Excel export in the browser |
 | `api/data.js` | Vercel function: SharePoint → JSON |
+| `api/chat.js` | Vercel function: optional Claude answers for the AI chat |
 | `api/_lib/` | dependency-free .xlsx reader |
