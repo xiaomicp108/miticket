@@ -56,6 +56,8 @@ The Mi logo is loaded from Xiaomi's own image server (`i01.appmifile.com/webfile
 
 **Inventory**: Total = Allocated, Deployed, Balance = Remaining, Utilized % = Deployed ÷ Allocated. Region, AOM and ZRM come from each VM's tickets (matched by VisiMax code). The Month filter does not apply to inventory. *Open demand* = issue count of approved tickets still pending execution.
 
+**Inventory Requirement** (4th page): requirement = Issue Count on tickets not yet executed (APPROVED, plus PENDING_APPROVAL unless "Approved only" is chosen; duplicates can be excluded). Available = positive Remaining balance with VMs. Because one VM's stock cannot serve another VM's tickets, shortfall is computed per VM × product: *Short at VM level* = Σ max(0, required − available). *To procure* = products where total available is below total required. Action: **Covered** (no VM short), **Rebalance** (enough stock overall, held by the wrong VMs), **Procure** (total stock below requirement).
+
 ## Run locally
 
 ```bash

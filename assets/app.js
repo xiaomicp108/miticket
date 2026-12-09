@@ -6,7 +6,7 @@
   const API = 'api/data';
   const REFRESH_MS = 10 * 60 * 1000; // check SharePoint every 10 minutes
   const TAT = { approval: 2, execution: 15, validation: 7 };
-  const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard' };
+  const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard', requirement: 'Inventory Requirement' };
   const FILTERS = [
     ['month', 'Month', 'All Months'], ['region', 'Region', 'All Regions'], ['product', 'Product Name', 'All Products'],
     ['aom', 'AOM Name', 'All AOMs'], ['zrm', 'ZRM Name', 'All ZRMs'], ['vmKey', 'VM Name', 'All VMs'],
@@ -58,7 +58,7 @@
   const S = {
     payload: null, hash: null, T: [], I: [], cols: [], invCols: [], upto: null,
     f: { month: '', region: '', product: '', aom: '', zrm: '', vmKey: '' },
-    page: 'tickets', zrmSeg: 'pendAppr', fetching: false, lastCheck: null, vmLabel: {},
+    page: 'tickets', zrmSeg: 'pendAppr', reqScope: 'all', reqDup: 'include', req: null, fetching: false, lastCheck: null, vmLabel: {},
   };
   const REG = [];
   const reg = (fn) => { REG.push(fn); return REG.length - 1; };
@@ -238,6 +238,7 @@
     renderTickets(list);
     renderTat(list);
     renderInventory();
+    renderRequirement();
   }
 
   function kpiTile(o) {
@@ -500,6 +501,127 @@
     ], vp, { sort: 'rem', foot: vt });
   }
 
+
+  // ------------------------------------------------------------------ inventory requirement
+  // Open tickets that still need product: APPROVED (+ PENDING_APPROVAL unless "Approved only").
+  function computeRequirement() {
+    const open = fT().filter((t) => (t.execPending || (S.reqScope === 'all' && t.pendAppr)) && !(S.reqDup === 'exclude' && t.dup));
+    const inv = fI();
+    const key = (vm, p) => vm + '\u0001' + p;
+    const vp = new Map(); // VM x product
+    const cell = (vmKey, product) => {
+      const k = key(vmKey, product);
+      if (!vp.has(k)) vp.set(k, { vmKey, product, tickets: [], inv: [], req: 0, bal: 0, region: {}, aom: {}, zrm: {} });
+      return vp.get(k);
+    };
+    open.forEach((t) => { const c = cell(t.vmKey, t.product); c.tickets.push(t); c.req += t.issues; bump(c.region, t.region); bump(c.aom, t.aom); bump(c.zrm, t.zrm); });
+    inv.forEach((r) => { const c = cell(r.vmKey, r.product); c.inv.push(r); c.bal += Math.max(0, r.rem); bump(c.region, r.region); bump(c.aom, r.aom); bump(c.zrm, r.zrm); });
+    const cells = Array.from(vp.values()).map((c) => {
+      const short = Math.max(0, c.req - c.bal), surplus = Math.max(0, c.bal - c.req);
+      return { ...c, short, surplus, region: mode(c.region), aom: mode(c.aom), zrm: mode(c.zrm), vm: S.vmLabel[c.vmKey] || c.vmKey };
+    });
+    const prod = new Map();
+    cells.forEach((c) => {
+      if (!prod.has(c.product)) prod.set(c.product, { name: c.product, cells: [], req: 0, bal: 0, short: 0, surplus: 0, qPend: 0, qExec: 0, nT: 0 });
+      const p = prod.get(c.product);
+      p.cells.push(c); p.req += c.req; p.bal += c.bal; p.short += c.short; p.surplus += c.surplus; p.nT += c.tickets.length;
+      c.tickets.forEach((t) => { if (t.pendAppr) p.qPend += t.issues; else p.qExec += t.issues; });
+    });
+    const products = Array.from(prod.values()).filter((p) => p.req > 0 || p.bal > 0).map((p) => {
+      p.net = p.bal - p.req;
+      p.cover = p.req ? pct(p.req - p.short, p.req) : 100;
+      p.status = p.short === 0 ? 'Covered' : p.net < 0 ? 'Procure' : 'Rebalance';
+      p.procure = Math.max(0, -p.net);
+      return p;
+    });
+    return { open, inv, cells, products };
+  }
+
+  function renderRequirement() {
+    const R = (S.req = computeRequirement());
+    const sfx = filterSuffix();
+    const scopeTxt = S.reqScope === 'all' ? 'approved + pending approval' : 'approved only';
+    const T = R.products.reduce((a, p) => { a.req += p.req; a.bal += p.bal; a.short += p.short; a.surplus += p.surplus; a.procure += p.procure; a.qPend += p.qPend; a.qExec += p.qExec; a.nT += p.nT; return a; },
+      { req: 0, bal: 0, short: 0, surplus: 0, procure: 0, qPend: 0, qExec: 0, nT: 0 });
+    const cover = T.req ? pct(T.req - T.short, T.req) : 100;
+    const shortCells = R.cells.filter((c) => c.short > 0);
+    const allOpen = () => R.open;
+    const ticketsOf = (cells) => cells.flatMap((c) => c.tickets);
+    const invOf = (cells) => cells.flatMap((c) => c.inv);
+    const procureProds = R.products.filter((p) => p.procure > 0);
+    $('#kpiReq').innerHTML = [
+      { title: 'Open Tickets to Execute', value: N(R.open.length, `Open tickets (${scopeTxt})${sfx}`, allOpen), accent: 'var(--s1)', sub: `${fmt(new Set(R.open.map((t) => t.vmKey)).size)} VMs · ${scopeTxt}` },
+      { title: 'Inventory Required', value: N(T.req, `Open tickets (${scopeTxt})${sfx}`, allOpen), accent: 'var(--s2)', sub: `Approved ${fmt(T.qExec)} · Pending approval ${fmt(T.qPend)}` },
+      { title: 'Available with VMs', value: N(T.bal, 'Balance with VMs' + sfx, () => R.inv.filter((r) => r.rem > 0), null, 'inv'), accent: 'var(--s3)', sub: `${fpct(pct(T.bal, T.req))} of requirement` },
+      { title: 'Short at VM Level', value: N(T.short, 'Tickets where the VM is short of stock' + sfx, () => ticketsOf(shortCells)), accent: 'var(--bad)', sub: `${fmt(shortCells.length)} VM-product combinations short` },
+      { title: 'To Procure (Total Gap)', value: N(T.procure, 'Products where total stock is below requirement' + sfx, () => ticketsOf(procureProds.flatMap((p) => p.cells))), accent: 'var(--warn)', sub: `${fmt(procureProds.length)} product(s) short overall · rest can be rebalanced` },
+      { title: 'Requirement Coverage', value: N(T.req, `Open tickets (${scopeTxt})${sfx}`, allOpen, fpct(cover)), accent: 'var(--brand)', bar: cover, sub: 'Share of requirement VMs already hold' },
+    ].map(kpiTile).join('');
+
+    // Product chart: required vs available, largest gap first
+    const pc = R.products.filter((p) => p.req > 0).sort((a, b) => b.short - a.short || a.net - b.net);
+    barChart($('#chReqProd'), {
+      categories: pc.map((p) => p.name), horizontal: true,
+      series: [{ name: 'Required', color: cssv('--s1'), values: pc.map((p) => p.req) }, { name: 'Available with VMs', color: cssv('--s3'), values: pc.map((p) => p.bal) }],
+      subLabels: pc.map((p) => (p.net < 0 ? `Gap ${fmt(-p.net)}` : `Surplus ${fmt(p.net)}`)),
+      onClick: (ci, si) => { const p = pc[ci]; if (si === 1) openInventory(`${p.name} · balance with VMs${sfx}`, invOf(p.cells).filter((r) => r.rem > 0)); else openTickets(`${p.name} · open tickets (${scopeTxt})${sfx}`, ticketsOf(p.cells)); },
+    });
+    // ZRM chart
+    const zg = Array.from(groupBy(R.cells.filter((c) => c.req > 0), 'zrm').entries())
+      .map(([z, cs]) => ({ z, cs, req: cs.reduce((a, c) => a + c.req, 0), short: cs.reduce((a, c) => a + c.short, 0) })).sort((a, b) => b.short - a.short || b.req - a.req);
+    barChart($('#chReqZrm'), {
+      categories: zg.map((x) => x.z), horizontal: true,
+      series: [{ name: 'Required', color: cssv('--s1'), values: zg.map((x) => x.req) }, { name: 'Short at VM level', color: cssv('--s2'), values: zg.map((x) => x.short) }],
+      onClick: (ci, si) => { const x = zg[ci]; openTickets(`${x.z} · ${si === 1 ? 'tickets where VM is short' : 'open tickets'}${sfx}`, ticketsOf(si === 1 ? x.cs.filter((c) => c.short > 0) : x.cs)); },
+    });
+
+    // Product table
+    const prow = R.products.map((p) => ({ ...p, _cells: p.cells }));
+    const pfoot = { name: 'Total', ...T, net: T.bal - T.req, cover, _cells: R.cells, nT: R.open.length };
+    const tD = (lab, fn) => (r) => [`${r.name} · ${lab}${sfx}`, () => ticketsOf(fn(r._cells))];
+    setTable('tblReqProd', [
+      { k: 'name', label: 'Product', type: 'text' },
+      { k: 'nT', label: 'Open Tickets', type: 'num', drill: tD('open tickets', (cs) => cs) },
+      { k: 'qPend', label: 'Qty · Pending Approval', type: 'num', drill: (r) => [`${r.name} · pending approval${sfx}`, () => ticketsOf(r._cells).filter((t) => t.pendAppr)] },
+      { k: 'qExec', label: 'Qty · Approved', type: 'num', drill: (r) => [`${r.name} · approved, pending execution${sfx}`, () => ticketsOf(r._cells).filter((t) => t.execPending)] },
+      { k: 'req', label: 'Total Required', type: 'num', drill: tD('open tickets', (cs) => cs) },
+      { k: 'bal', label: 'Available with VMs', type: 'num', drill: (r) => [`${r.name} · balance with VMs${sfx}`, () => invOf(r._cells).filter((x) => x.rem > 0), 'inv'] },
+      { k: 'net', label: 'Available − Required', type: 'gap' },
+      { k: 'short', label: 'Short at VM Level', type: 'short', drill: tD('tickets where VM is short', (cs) => cs.filter((c) => c.short > 0)) },
+      { k: 'surplus', label: 'Surplus at Other VMs', type: 'num', drill: (r) => [`${r.name} · VMs holding more than they need${sfx}`, () => invOf(r._cells.filter((c) => c.surplus > 0)).filter((x) => x.rem > 0), 'inv'] },
+      { k: 'cover', label: 'Coverage %', type: 'pct' },
+      { k: 'status', label: 'Action', type: 'status' },
+    ], prow, { sort: 'short', foot: pfoot });
+
+    // VM x product table (only where there is a requirement)
+    const vrows = R.cells.filter((c) => c.req > 0).map((c) => ({
+      name: c.vm, region: c.region, aom: c.aom, zrm: c.zrm, product: c.product, nT: c.tickets.length, req: c.req, bal: c.bal, short: c.short, _c: c,
+      cover: pct(Math.min(c.req, c.bal), c.req), status: c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered',
+    }));
+    const vfoot = { name: 'Total', nT: vrows.reduce((a, r) => a + r.nT, 0), req: T.req, bal: vrows.reduce((a, r) => a + r.bal, 0), short: T.short, cover, _all: true };
+    setTable('tblReqVm', [
+      { k: 'name', label: 'VM Name', type: 'text' }, { k: 'region', label: 'Region', type: 'text' }, { k: 'aom', label: 'AOM', type: 'text' }, { k: 'zrm', label: 'ZRM', type: 'text' },
+      { k: 'product', label: 'Product', type: 'text' },
+      { k: 'nT', label: 'Open Tickets', type: 'num', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''} · open tickets`, () => (r._all ? R.open : r._c.tickets)] },
+      { k: 'req', label: 'Required', type: 'plain' },
+      { k: 'bal', label: 'Available', type: 'num', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''} · balance`, () => (r._all ? R.inv : r._c.inv), 'inv'] },
+      { k: 'short', label: 'Short', type: 'short', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''} · short`, () => (r._all ? ticketsOf(shortCells) : r._c.tickets)] },
+      { k: 'cover', label: 'Coverage %', type: 'pct' },
+      { k: 'status', label: 'Status', type: 'status' },
+    ], vrows, { sort: 'short', foot: vfoot });
+  }
+
+  function requirementSheets() {
+    const R = S.req || computeRequirement();
+    const head = ['Product', 'Open Tickets', 'Qty Pending Approval', 'Qty Approved', 'Total Required', 'Available with VMs', 'Available - Required', 'Short at VM Level', 'Surplus at Other VMs', 'Coverage %', 'Action'];
+    const prod = R.products.slice().sort((a, b) => b.short - a.short).map((p) => [p.name, p.nT, p.qPend, p.qExec, p.req, p.bal, p.net, p.short, p.surplus, Math.round(p.cover * 10) / 10, p.status]);
+    const vm = R.cells.filter((c) => c.req > 0).sort((a, b) => b.short - a.short).map((c) => [c.vm, c.region, c.aom, c.zrm, c.product, c.tickets.length, c.req, c.bal, c.short, c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered']);
+    return [
+      { name: 'Requirement by Product', rows: [head, ...prod] },
+      { name: 'Requirement by VM', rows: [['VM Name', 'Region', 'AOM', 'ZRM', 'Product', 'Open Tickets', 'Required', 'Available', 'Short', 'Status'], ...vm] },
+    ];
+  }
+
   // ------------------------------------------------------------------ tables
   function setTable(id, cols, rows, opt) {
     const prev = TB[id];
@@ -516,8 +638,8 @@
     if (c.type === 'pct') return `<td>${pctCell(v || 0)}</td>`;
     if (c.type === 'plain') return `<td>${fmt(v)}</td>`;
     if (c.type === 'gap') return `<td>${v < 0 ? `<span class="tag bad">Short ${fmt(-v)}</span>` : `<span class="tag ok">+${fmt(v)}</span>`}</td>`;
-    if (c.type === 'status') { const cls = { 'Over-deployed': 'bad', 'Not used': 'mid', 'Fully used': 'ok', 'No stock': 'grey' }[v] || 'grey'; return `<td><span class="tag ${cls}">${esc(v)}</span></td>`; }
-    if (c.drill) { const [title, fn, kind] = c.drill(r); return `<td>${N(v, title, fn, null, kind)}</td>`; }
+    if (c.type === 'status') { const cls = { 'Over-deployed': 'bad', 'Not used': 'mid', 'Fully used': 'ok', 'No stock': 'grey', Covered: 'ok', Rebalance: 'mid', Procure: 'bad', 'Partly covered': 'mid', 'No stock at VM': 'bad' }[v] || 'grey'; return `<td><span class="tag ${cls}">${esc(v)}</span></td>`; }
+    if (c.drill) { const [title, fn, kind] = c.drill(r); const h = N(v, title, fn, null, kind); return `<td>${c.type === 'short' && v > 0 ? `<span class="shortv">${h}</span>` : h}</td>`; }
     return `<td>${fmt(v)}</td>`;
   }
   function drawTable(id) {
@@ -636,7 +758,8 @@
     await downloadXlsx(`Xiaomi_Ticket_Report_filtered_${today}.xlsx`, [
       { name: 'Ticket Report', rows: [[`Data updated upto ${fdate(S.upto)}`], [], [...S.cols, 'ZRM (derived)'], ...tl.map((t) => [...t.row, t.zrm])] },
       { name: 'Inventory', rows: [[...S.invCols, 'Region', 'AOM', 'ZRM'], ...il.map((r) => [...r.row, r.region, r.aom, r.zrm])] },
-      { name: 'Filters applied', rows: [['Filter', 'Value'], ...applied, [], ['Ticket rows', tl.length], ['Inventory rows', il.length], ['Downloaded', new Date().toLocaleString('en-IN')], ['Note', 'Month filter does not apply to Inventory']] },
+      ...requirementSheets(),
+      { name: 'Filters applied', rows: [['Filter', 'Value'], ...applied, [], ['Ticket rows', tl.length], ['Inventory rows', il.length], ['Downloaded', new Date().toLocaleString('en-IN')], ['Note', 'Month filter does not apply to Inventory'], ['Requirement covers', S.reqScope === 'all' ? 'Approved + pending approval tickets' : 'Approved tickets only'], ['Duplicate tickets', S.reqDup === 'exclude' ? 'Excluded' : 'Included']] },
     ]);
   }
 
@@ -727,6 +850,12 @@
       const b = e.target.closest('button'); if (!b) return;
       S.zrmSeg = b.dataset.v; $$('#zrmPendingSeg button').forEach((x) => x.classList.toggle('on', x === b)); renderAll();
     });
+    const segBind = (id, prop) => $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      S[prop] = b.dataset.v; $$(id + ' button').forEach((x) => x.classList.toggle('on', x === b)); renderAll();
+    });
+    segBind('#reqScope', 'reqScope'); segBind('#reqDup', 'reqDup');
+    $('#reqExport').addEventListener('click', () => downloadXlsx(`Xiaomi_Inventory_Requirement_${new Date().toISOString().slice(0, 10)}.xlsx`, requirementSheets()));
     $$('.tsearch[data-for]').forEach((inp) => inp.addEventListener('input', () => { const tb = TB[inp.dataset.for]; if (tb) { tb.q = inp.value; drawTable(inp.dataset.for); } }));
     document.addEventListener('click', (e) => { const n = e.target.closest('.num[data-d]'); if (n && REG[+n.dataset.d]) REG[+n.dataset.d](); });
     $('#drillClose').addEventListener('click', closeDrill);

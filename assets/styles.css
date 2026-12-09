@@ -96,6 +96,12 @@ main { padding: 16px 4px 10px; }
 /* ---------- KPI tiles ---------- */
 .kpi-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .kpi-grid.inv { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpi-grid.six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.req-bar { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; padding: 10px 16px; }
+.req-opt { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+.req-bar #reqExport { margin-left: auto; height: 32px; }
+.req-legend { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+.shortv { color: var(--bad-ink); font-weight: 700; }
 .kpi { position: relative; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px 12px; box-shadow: var(--shadow); overflow: hidden; }
 .kpi::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--accent, var(--brand)); }
 .kpi h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--text); }
@@ -182,14 +188,14 @@ main { padding: 16px 4px 10px; }
 .tbl-wrap { overflow: auto; max-height: 460px; border: 1px solid var(--border); border-radius: 8px; }
 .tbl-wrap.tall { max-height: 560px; }
 table.t { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; }
-table.t th { position: sticky; top: 0; z-index: 2; background: var(--card-2); color: var(--muted); text-align: right; font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: .3px; padding: 9px 10px; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; user-select: none; }
+table.t th { position: sticky; top: 0; z-index: 2; background: var(--card-2); color: var(--muted); text-align: right; font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: .3px; padding: 9px 9px; border-bottom: 1px solid var(--border); cursor: pointer; white-space: nowrap; user-select: none; }
 table.t th.l, table.t td.l { text-align: left; }
 table.t th .ar { color: var(--brand); }
-table.t td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.t td { padding: 8px 9px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.t tbody tr:hover td { background: var(--brand-soft); }
 table.t tfoot td { position: sticky; bottom: 0; background: var(--card-2); font-weight: 800; border-top: 1px solid var(--border); }
 .pctcell { display: inline-flex; align-items: center; gap: 8px; }
-.pctcell .pb { width: 64px; height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; }
+.pctcell .pb { width: 44px; height: 6px; background: var(--grid); border-radius: 3px; overflow: hidden; }
 .pctcell .pb i { display: block; height: 100%; border-radius: 3px; }
 .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
 .tag.ok { background: rgba(10,172,35,.12); color: var(--good-ink); }
@@ -226,12 +232,12 @@ table.t tfoot td { position: sticky; bottom: 0; background: var(--card-2); font-
 .loading { padding: 60px 0; text-align: center; color: var(--muted); }
 
 @media (max-width: 1250px) {
-  .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .kpi-grid, .kpi-grid.six { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .avg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid-2, .detail { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
-  .kpi-grid, .kpi-grid.inv, .pair-grid, .tat-grid, .avg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-grid, .kpi-grid.inv, .kpi-grid.six, .pair-grid, .tat-grid, .avg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tabs { overflow-x: auto; }
   .tab { padding: 10px 14px; font-size: 13px; white-space: nowrap; }
   .f-field select { min-width: 120px; }
