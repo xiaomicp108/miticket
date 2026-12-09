@@ -243,3 +243,6 @@ table.t tfoot td { position: sticky; bottom: 0; background: var(--card-2); font-
   .f-field select { min-width: 120px; }
   .drill { padding: 0; }
 }
+
+.tbl-tools { display: flex; align-items: center; gap: 8px; }
+.tbl-dl { height: 30px; font-size: 12.5px; }

@@ -642,8 +642,8 @@
     if (c.drill) { const [title, fn, kind] = c.drill(r); const h = N(v, title, fn, null, kind); return `<td>${c.type === 'short' && v > 0 ? `<span class="shortv">${h}</span>` : h}</td>`; }
     return `<td>${fmt(v)}</td>`;
   }
-  function drawTable(id) {
-    const tb = TB[id]; const host = $('#' + id);
+  function tableRows(id) {
+    const tb = TB[id];
     const q = (tb.q || '').toLowerCase();
     let rows = tb.rows;
     if (q) rows = rows.filter((r) => tb.cols.some((c) => c.type === 'text' && String(r[c.k] || '').toLowerCase().includes(q)));
@@ -653,6 +653,30 @@
       if (sc && sc.type === 'text' || sc && sc.type === 'status') return String(x || '').localeCompare(String(y || '')) * tb.dir;
       return ((x || 0) - (y || 0)) * tb.dir;
     });
+    return rows;
+  }
+  function exportTable(id, name) {
+    const tb = TB[id]; if (!tb) return;
+    const val = (c, r) => {
+      const v = r[c.k];
+      if (c.type === 'text' || c.type === 'status') return v == null ? '' : String(v);
+      if (c.type === 'pct') return Math.round((v || 0) * 10) / 10;
+      return v == null ? 0 : v;
+    };
+    const head = tb.cols.map((c) => (c.type === 'pct' ? c.label.replace(/\s*%$/, '') + ' %' : c.label));
+    const rows = tableRows(id).map((r) => tb.cols.map((c) => val(c, r)));
+    if (tb.foot && !tb.q) rows.push(tb.cols.map((c, i) => (i === 0 ? 'Total' : c.type === 'text' || c.type === 'status' ? '' : val(c, tb.foot))));
+    const applied = FILTERS.filter(([k]) => S.f[k]).map(([k, label]) => `${label}: ${k === 'vmKey' ? S.vmLabel[S.f[k]] : S.f[k]}`);
+    const info = [[name], [`Data updated upto ${fdate(S.upto)} · downloaded ${new Date().toLocaleString('en-IN')}`],
+      [`Filters: ${applied.length ? applied.join(' | ') : 'none'}${tb.q ? ` | Search: ${tb.q}` : ''}`]];
+    if (id.startsWith('tblReq')) info.push([`Tickets covered: ${S.reqScope === 'all' ? 'Approved + pending approval' : 'Approved only'} | Duplicate tickets: ${S.reqDup === 'exclude' ? 'Excluded' : 'Included'}`]);
+    downloadXlsx(`${safeName(name)}_${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: name.slice(0, 31), rows: [...info, [], head, ...rows] }]);
+    toast('Downloading ' + name);
+  }
+  function drawTable(id) {
+    const tb = TB[id]; const host = $('#' + id);
+    const q = (tb.q || '').toLowerCase();
+    const rows = tableRows(id);
     const head = tb.cols.map((c) => `<th class="${c.type === 'text' ? 'l' : ''}" data-k="${c.k}">${c.label}${tb.sort === c.k ? `<span class="ar"> ${tb.dir < 0 ? '▼' : '▲'}</span>` : ''}</th>`).join('');
     const body = rows.length ? rows.map((r) => `<tr>${tb.cols.map((c) => cell(c, r)).join('')}</tr>`).join('') : `<tr><td class="l" colspan="${tb.cols.length}" style="text-align:center;color:var(--muted);padding:24px">No rows</td></tr>`;
     const foot = tb.foot && !q ? `<tfoot><tr>${tb.cols.map((c, i) => (i === 0 ? '<td class="l">Total</td>' : c.type === 'text' ? '<td></td>' : c.type === 'status' ? '<td></td>' : cell(c, tb.foot))).join('')}</tr></tfoot>` : '';
@@ -856,6 +880,7 @@
     });
     segBind('#reqScope', 'reqScope'); segBind('#reqDup', 'reqDup');
     $('#reqExport').addEventListener('click', () => downloadXlsx(`Xiaomi_Inventory_Requirement_${new Date().toISOString().slice(0, 10)}.xlsx`, requirementSheets()));
+    $$('[data-export]').forEach((b) => b.addEventListener('click', () => exportTable(b.dataset.export, b.dataset.name)));
     $$('.tsearch[data-for]').forEach((inp) => inp.addEventListener('input', () => { const tb = TB[inp.dataset.for]; if (tb) { tb.q = inp.value; drawTable(inp.dataset.for); } }));
     document.addEventListener('click', (e) => { const n = e.target.closest('.num[data-d]'); if (n && REG[+n.dataset.d]) REG[+n.dataset.d](); });
     $('#drillClose').addEventListener('click', closeDrill);
