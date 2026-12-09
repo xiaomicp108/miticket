@@ -29,11 +29,13 @@
       return new Uint8Array(buf);
     } catch (e) { return null; }
   }
-  async function zip(files) {
+  // Build the zip. With deflated=null entries are stored uncompressed, which is synchronous,
+  // so the download starts inside the click (browsers block downloads that start later).
+  function zipBlob(files, deflated) {
     const parts = []; const central = []; let offset = 0;
-    for (const f of files) {
-      const name = enc.encode(f.name); const data = enc.encode(f.data);
-      const crc = crc32(data); const comp = await deflate(data);
+    files.forEach((f, idx) => {
+      const name = enc.encode(f.name); const data = f.bytes;
+      const crc = crc32(data); const comp = deflated ? deflated[idx] : null;
       const method = comp ? 8 : 0; const body = comp || data;
       const lh = new DataView(new ArrayBuffer(30));
       lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, method, true);
@@ -44,12 +46,20 @@
       ch.setUint32(16, crc, true); ch.setUint32(20, body.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true); ch.setUint32(42, offset, true);
       central.push(new Uint8Array(ch.buffer), name);
       offset += 30 + name.length + body.length;
-    }
+    });
     const csize = central.reduce((a, p) => a + p.length, 0);
     const end = new DataView(new ArrayBuffer(22));
     end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
     end.setUint32(12, csize, true); end.setUint32(16, offset, true);
     return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  function save(blob, filename) {
+    if (window.navigator && typeof window.navigator.msSaveOrOpenBlob === 'function') { window.navigator.msSaveOrOpenBlob(blob, filename); return; }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.rel = 'noopener'; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 60000);
   }
   window.downloadXlsx = async function (filename, sheets) {
     const used = new Set();
@@ -62,10 +72,13 @@
       { name: 'xl/styles.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>' },
       ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows) })),
     ];
-    const blob = await zip(files);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = filename;
-    document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+    files.forEach((f) => { f.bytes = enc.encode(f.data); });
+    const total = files.reduce((a, f) => a + f.bytes.length, 0);
+    // Small files (tables, summaries): build and save immediately within the click.
+    if (total < 8 * 1024 * 1024 || typeof CompressionStream === 'undefined') { save(zipBlob(files, null), filename); return; }
+    // Large files (full filtered report): compress first to keep the file small.
+    const deflated = [];
+    for (const f of files) deflated.push(await deflate(f.bytes));
+    save(zipBlob(files, deflated.every(Boolean) ? deflated : null), filename);
   };
 })();

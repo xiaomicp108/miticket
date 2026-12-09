@@ -656,7 +656,10 @@
     return rows;
   }
   function exportTable(id, name) {
-    const tb = TB[id]; if (!tb) return;
+    try { exportTableInner(id, name); } catch (e) { console.error(e); toast('Download failed: ' + (e && e.message || e)); }
+  }
+  function exportTableInner(id, name) {
+    const tb = TB[id]; if (!tb) { toast('Table is still loading, try again in a moment'); return; }
     const val = (c, r) => {
       const v = r[c.k];
       if (c.type === 'text' || c.type === 'status') return v == null ? '' : String(v);
@@ -671,7 +674,7 @@
       [`Filters: ${applied.length ? applied.join(' | ') : 'none'}${tb.q ? ` | Search: ${tb.q}` : ''}`]];
     if (id.startsWith('tblReq')) info.push([`Tickets covered: ${S.reqScope === 'all' ? 'Approved + pending approval' : 'Approved only'} | Duplicate tickets: ${S.reqDup === 'exclude' ? 'Excluded' : 'Included'}`]);
     downloadXlsx(`${safeName(name)}_${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: name.slice(0, 31), rows: [...info, [], head, ...rows] }]);
-    toast('Downloading ' + name);
+    toast('Downloaded ' + name + ' — check your Downloads folder');
   }
   function drawTable(id) {
     const tb = TB[id]; const host = $('#' + id);
