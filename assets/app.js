@@ -60,7 +60,7 @@
   const S = {
     payload: null, hash: null, T: [], I: [], cols: [], invCols: [], upto: null,
     f: { month: '', region: '', product: '', aom: '', zrm: '', vmKey: '' },
-    page: 'tickets', zrmSeg: 'pendAppr', reqScope: 'all', reqDup: 'include', req: null, fetching: false, lastCheck: null, vmLabel: {},
+    page: 'ai', zrmSeg: 'pendAppr', reqScope: 'all', reqDup: 'include', req: null, fetching: false, lastCheck: null, vmLabel: {},
   };
   const REG = [];
   const reg = (fn) => { REG.push(fn); return REG.length - 1; };
@@ -772,20 +772,67 @@
     return out;
   }
 
+  function aiMetrics(list, I) {
+    const ap = list.filter((t) => t.approved || t.pendAppr), ex = list.filter((t) => t.approved), va = list.filter((t) => t.execAppr || t.execApprPending);
+    const comp = (b, f) => { const x = b.filter((t) => t[f] != null); return x.length ? pct(x.filter((t) => t[f]).length, x.length) : null; };
+    const a = agg(list);
+    let cov = null;
+    if (I.R) { const t = I.R.products.reduce((o, p) => { o.req += p.req; o.short += p.short; return o; }, { req: 0, short: 0 }); if (t.req) cov = pct(t.req - t.short, t.req); }
+    const parts = [['Approval TAT', comp(ap, 'apprIn')], ['Execution rate', list.length ? a.execRate : null], ['Execution TAT', comp(ex, 'execIn')], ['Exec. approval TAT', comp(va, 'valIn')], ['Stock coverage', cov]].filter((x) => x[1] != null);
+    const score = parts.length ? parts.reduce((s2, x) => s2 + x[1], 0) / parts.length : 0;
+    return { score, parts, a };
+  }
+  const ICON = {
+    good: '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>',
+    bad: '<svg viewBox="0 0 24 24"><path d="M12 8v5M12 16.5v.5"/><circle cx="12" cy="12" r="9"/></svg>',
+    act: '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  };
+  function ownerOf(it) {
+    const t = partsText(it.parts);
+    if (/^ZRM /.test(t)) return ['ZRM', 'zrm']; if (/^AOM /.test(t)) return ['AOM', 'aom']; if (/^(VM |Coach VM)/.test(t)) return ['VM', 'vm'];
+    if (/^(Procure|Rebalance)/.test(t)) return ['Stock', 'stock']; return ['Data', 'data'];
+  }
   function renderAI() {
     const host = $('#aiInsights'); if (!host) return;
     const list = fT(), inv = fI();
     const I = buildInsights(list, inv);
     S.aiLast = I;
-    const block = (cls, title, items, ordered) => `<div class="ins ${cls}"><h3>${title}<span>${items.length}</span></h3>${items.length
-      ? `<${ordered ? 'ol' : 'ul'}>${items.map((it) => `<li>${partsHtml(it.parts, N)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '<p class="hint">Nothing to flag for the current filters.</p>'}</div>`;
-    host.innerHTML = block('good', "What's going well", I.good) + block('bad', 'Needs attention', I.bad) + block('act', 'Recommended actions', I.act, true);
+    const M = aiMetrics(list, I);
+    const moved = I.transfers.reduce((x, t) => x + t.q, 0);
+    const sc = Math.round(M.score), scCls = sc >= 80 ? 'good' : sc >= 60 ? 'warn' : 'bad', C = 2 * Math.PI * 42;
+    const scope = filterSuffix().replace(/^ · /, '') || 'All regions, all months';
+    $('#aiHero').innerHTML = `
+      <div class="hero-l">
+        <span class="hero-tag"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg>AI generated · updates with every data refresh</span>
+        <h2>Here's how the VM program is doing</h2>
+        <p>${esc(scope)} · ${fmt(list.length)} tickets · data up to ${fdate(S.upto)}</p>
+        <div class="hero-stats">
+          <div><b>${I.good.length}</b><span>going well</span></div>
+          <div class="r"><b>${I.bad.length}</b><span>need attention</span></div>
+          <div class="o"><b>${I.act.length}</b><span>actions</span></div>
+          <div><b>${fmt(moved)}</b><span>units to rebalance</span></div>
+        </div>
+      </div>
+      <div class="hero-r">
+        <div class="ring ${scCls}" title="Average of: ${M.parts.map((x) => `${x[0]} ${fpct(x[1])}`).join(', ')}">
+          <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42" class="trk"/><circle cx="50" cy="50" r="42" class="val" stroke-dasharray="${(C * sc / 100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 50 50)"/></svg>
+          <div><b>${sc}</b><span>health score</span></div>
+        </div>
+        <ul class="hero-parts">${M.parts.map(([n, v]) => `<li><span>${n}</span><i><em style="width:${Math.min(100, v)}%" class="${v >= 80 ? 'good' : v >= 60 ? 'warn' : 'bad'}"></em></i><b>${fpct(v)}</b></li>`).join('')}</ul>
+      </div>`;
+    const item = (cls, it, i) => {
+      if (cls !== 'act') return `<li><span class="ico ico-${cls}">${ICON[cls]}</span><div>${partsHtml(it.parts, N)}</div></li>`;
+      const [o, oc] = ownerOf(it), pr = i < 3 ? ['High', 'hi'] : i < 8 ? ['Medium', 'md'] : ['Low', 'lo'];
+      return `<li><span class="rank">${i + 1}</span><div>${partsHtml(it.parts, N)}<div class="chipline"><span class="pri ${pr[1]}">${pr[0]} priority</span><span class="own ${oc}">${o}</span></div></div></li>`;
+    };
+    const block = (cls, title, sub, items) => `<div class="ins ${cls}"><div class="ins-h"><span class="ico ico-${cls} big">${ICON[cls]}</span><div><h3>${title}</h3><p>${sub}</p></div><span class="cnt">${items.length}</span></div>${items.length
+      ? `<ul class="ins-list">${items.map((it, i) => item(cls, it, i)).join('')}</ul>` : '<p class="hint" style="margin:6px 0 2px">Nothing to flag for the current filters.</p>'}</div>`;
+    host.innerHTML = `<div class="ins-row">${block('good', "What's going well", 'Strengths to keep up', I.good)}${block('bad', 'Needs attention', 'Biggest gaps first', I.bad)}</div>`
+      + block('act', 'Recommended actions', 'Who should do what, most impact first', I.act);
     const tr = I.transfers;
-    const tsum = tr.reduce((x, t) => x + t.q, 0);
-    $('#aiTransferSub').textContent = tr.length ? `${fmt(tr.length)} moves · ${fmt(tsum)} units · showing the largest 25` : 'No transfers needed for the current filters';
-    $('#aiTransfers').innerHTML = tr.length ? `<table class="t"><thead><tr><th class="l">Product</th><th class="l">From VM (surplus)</th><th class="l">To VM (short)</th><th>Qty</th><th class="l">Match</th><th class="l">Region</th></tr></thead><tbody>${
-      tr.slice(0, 25).map((t) => `<tr><td class="l">${esc(t.product)}</td><td class="l">${esc(t.from.vm)}<small class="sub"> · ${esc(t.from.aom)}</small></td><td class="l">${esc(t.to.vm)}<small class="sub"> · ${esc(t.to.aom)}</small></td><td>${N(t.q, `${t.to.vm} · ${t.product} · open tickets`, () => t.to.tickets)}</td><td class="l"><span class="tag ${t.lvl === 'Same AOM' ? 'ok' : 'mid'}">${t.lvl}</span></td><td class="l">${esc(t.to.region)}</td></tr>`).join('')}</tbody></table>` : '';
-    $('#aiScope').textContent = filterSuffix().replace(/^ · /, '') || 'All data';
+    $('#aiTransferSub').textContent = tr.length ? `${fmt(tr.length)} moves · ${fmt(moved)} units · showing the largest 25` : 'No transfers needed for the current filters';
+    $('#aiTransfers').innerHTML = tr.length ? `<table class="t"><thead><tr><th class="l">Product</th><th class="l">From VM (surplus)</th><th class="l">To VM (short)</th><th>Qty</th><th class="l">Match</th></tr></thead><tbody>${
+      tr.slice(0, 25).map((t) => `<tr><td class="l">${esc(t.product)}</td><td class="l">${esc(t.from.vm)}<small class="sub"> · ${esc(t.from.aom)}</small></td><td class="l">${esc(t.to.vm)}<small class="sub"> · ${esc(t.to.aom)}</small></td><td>${N(t.q, `${t.to.vm} · ${t.product} · open tickets`, () => t.to.tickets)}</td><td class="l"><span class="tag ${t.lvl === 'Same AOM' ? 'ok' : 'mid'}">${t.lvl}</span></td></tr>`).join('')}</tbody></table>` : '';
   }
   function exportTransfers() {
     const tr = (S.aiLast && S.aiLast.transfers) || [];
@@ -897,6 +944,7 @@
   function chatAdd(role, html) {
     const box = $('#chatLog');
     const d = document.createElement('div'); d.className = 'msg ' + role; d.innerHTML = html;
+    if (role === 'bot') { const w = document.createElement('div'); w.className = 'msg-row'; w.innerHTML = '<span class="mini-av"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/></svg></span>'; w.appendChild(d); box.appendChild(w); box.scrollTop = box.scrollHeight; return d; }
     box.appendChild(d); box.scrollTop = box.scrollHeight;
     return d;
   }
@@ -1154,7 +1202,7 @@
   // ------------------------------------------------------------------ URL state (shareable views)
   function writeHash() {
     const q = new URLSearchParams();
-    if (S.page !== 'tickets') q.set('page', S.page);
+    if (S.page !== 'ai') q.set('page', S.page);
     for (const k in S.f) if (S.f[k]) q.set(k, S.f[k]);
     const h = q.toString();
     history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
