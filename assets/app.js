@@ -6,6 +6,8 @@
   const API = 'api/data';
   const REFRESH_MS = 10 * 60 * 1000; // check SharePoint every 10 minutes
   const TAT = { approval: 2, execution: 15, validation: 7 };
+  // AOM names to report under another AOM (old name -> name to show)
+  const AOM_ALIASES = { 'Mehboob Alam': 'Sourav Samanta' };
   const PAGE_TITLES = { tickets: 'Ticket Performance Dashboard', tat: 'TAT Dashboard', inventory: 'Inventory Dashboard', requirement: 'Inventory Requirement' };
   const FILTERS = [
     ['month', 'Month', 'All Months'], ['region', 'Region', 'All Regions'], ['product', 'Product Name', 'All Products'],
@@ -70,7 +72,10 @@
     const cols = p.tickets.cols; S.cols = cols;
     const ix = {}; cols.forEach((c, i) => { ix[c.toLowerCase()] = i; });
     const g = (r, name) => { const i = ix[name.toLowerCase()]; return i == null ? null : r[i]; };
+    const aomIdx = ix['aom name'];
+    S.hasZrmCol = ix['zrm name'] != null;
     const T = p.tickets.rows.map((r) => {
+      if (aomIdx != null) { const a = clean(r[aomIdx]); if (AOM_ALIASES[a]) r[aomIdx] = AOM_ALIASES[a]; }
       const created = parseDate(g(r, 'Ticket Creation Date'));
       const month = clean(g(r, 'Month')) || monthLabelFromISO(created);
       const vm = clean(g(r, 'VM Name')) || 'Unassigned';
@@ -114,11 +119,13 @@
       t.anyBreach = t.apprIn === false || t.execIn === false || t.valIn === false;
       return t;
     });
-    // ZRM = the approver; for tickets not yet approved, the usual approver of that AOM
+    // ZRM comes from the report's "ZRM Name" column. Only if that is blank/missing:
+    // the approver, or for tickets not yet approved, the usual approver of that AOM.
     const aomZ = {};
     T.forEach((t) => { if (t.approvedBy) { aomZ[t.aom] = aomZ[t.aom] || {}; bump(aomZ[t.aom], t.approvedBy); } });
     const aomZrm = {}; for (const a in aomZ) aomZrm[a] = mode(aomZ[a]);
-    T.forEach((t) => { t.zrm = t.approvedBy || aomZrm[t.aom] || 'Unassigned'; });
+    const zi = ix['zrm name'];
+    T.forEach((t) => { const z = zi == null ? '' : clean(t.row[zi]); t.zrm = z || t.approvedBy || aomZrm[t.aom] || 'Unassigned'; t.zrmDerived = !z; });
     S.T = T;
 
     // VM lookup for inventory mapping
@@ -731,7 +738,7 @@
         let v = t.row[i]; if (/date/i.test(c)) v = parseDate(v) ? fdate(parseDate(v)) : v;
         if (/image/i.test(c) && !blank(v)) v = `<a href="${esc(v)}" target="_blank" rel="noopener">Open image</a>`; else v = esc(blank(v) ? '—' : v);
         return `<div>${esc(c)}</div><div>${v}</div>`;
-      }).join('') + `<div>ZRM (derived)</div><div>${esc(t.zrm)}</div><div>TAT check</div><div>Approval: ${t.apprIn == null ? '—' : t.apprIn ? 'In TAT' : 'Out of TAT'} · Execution: ${t.execIn == null ? '—' : t.execIn ? 'In TAT' : 'Out of TAT'} · Exec. approval: ${t.valIn == null ? '—' : t.valIn ? 'In TAT' : 'Out of TAT'}</div>`;
+      }).join('') + (S.hasZrmCol && !t.zrmDerived ? '' : `<div>ZRM (derived)</div><div>${esc(t.zrm)}</div>`) + `<div>TAT check</div><div>Approval: ${t.apprIn == null ? '—' : t.apprIn ? 'In TAT' : 'Out of TAT'} · Execution: ${t.execIn == null ? '—' : t.execIn ? 'In TAT' : 'Out of TAT'} · Exec. approval: ${t.valIn == null ? '—' : t.valIn ? 'In TAT' : 'Out of TAT'}</div>`;
       const imgs = Object.entries(t.img).filter(([, u]) => u).map(([k, u]) => `<figure><a href="${esc(u)}" target="_blank" rel="noopener"><img loading="lazy" src="${esc(u)}" alt="${k} image"></a><figcaption>${k} image <a href="${esc(u)}" target="_blank" rel="noopener">Open ↗</a></figcaption></figure>`).join('');
       body.innerHTML = `<div class="detail"><div class="card"><div class="card-h"><h3>Ticket details</h3>${statusTag(t.status)}</div><div class="kv">${kv}</div></div>
         <div class="card"><div class="card-h"><h3>Images</h3></div>${imgs ? `<div class="imgs">${imgs}</div>` : '<div class="hint">No images on this ticket</div>'}</div></div>`;
@@ -763,6 +770,13 @@
     $('#drillPager').innerHTML = `<span>${fmt(from)}–${fmt(to)} of ${fmt(rows.length)}</span><button data-p="0" ${D.page === 0 ? 'disabled' : ''}>«</button><button data-p="${D.page - 1}" ${D.page === 0 ? 'disabled' : ''}>‹</button><span>Page ${D.page + 1} / ${pages}</span><button data-p="${D.page + 1}" ${D.page >= pages - 1 ? 'disabled' : ''}>›</button><button data-p="${pages - 1}" ${D.page >= pages - 1 ? 'disabled' : ''}>»</button>`;
     $$('button', $('#drillPager')).forEach((b) => b.addEventListener('click', () => { D.page = +b.dataset.p; showDrill(); $('#drillBody').scrollTop = 0; }));
   }
+  function ticketExportRows(list) {
+    if (S.hasZrmCol) {
+      const zi = S.cols.findIndex((c) => c.toLowerCase() === 'zrm name');
+      return [S.cols, ...list.map((t) => { const r = t.row.slice(); if (t.zrmDerived) r[zi] = t.zrm; return r; })];
+    }
+    return [[...S.cols, 'ZRM (derived)'], ...list.map((t) => [...t.row, t.zrm])];
+  }
   function closeDrill() { $('#drill').classList.add('hidden'); document.body.style.overflow = ''; }
   function safeName(s) { return String(s).replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, '_').slice(0, 80); }
   function exportDrill() {
@@ -771,7 +785,7 @@
       downloadXlsx(`${safeName(D.title)}.xlsx`, [{ name: 'Inventory', rows: [[...S.invCols, 'Region', 'AOM', 'ZRM'], ...rows.map((r) => [...r.row, r.region, r.aom, r.zrm])] }]);
     } else {
       const rows = D.detail ? [D.detail] : drillRows();
-      downloadXlsx(`${safeName(D.detail ? 'Ticket ' + D.detail.id : D.title)}.xlsx`, [{ name: 'Tickets', rows: [[...S.cols, 'ZRM (derived)'], ...rows.map((t) => [...t.row, t.zrm])] }]);
+      downloadXlsx(`${safeName(D.detail ? 'Ticket ' + D.detail.id : D.title)}.xlsx`, [{ name: 'Tickets', rows: [...ticketExportRows(rows)] }]);
     }
   }
 
@@ -783,7 +797,7 @@
     const applied = FILTERS.map(([k, label]) => [label === 'Zone' ? 'Region' : label, S.f[k] ? (k === 'vmKey' ? S.vmLabel[S.f[k]] : S.f[k]) : 'All']);
     toast('Preparing Excel file…');
     await downloadXlsx(`Xiaomi_Ticket_Report_filtered_${today}.xlsx`, [
-      { name: 'Ticket Report', rows: [[`Data updated upto ${fdate(S.upto)}`], [], [...S.cols, 'ZRM (derived)'], ...tl.map((t) => [...t.row, t.zrm])] },
+      { name: 'Ticket Report', rows: [[`Data updated upto ${fdate(S.upto)}`], [], ...ticketExportRows(tl)] },
       { name: 'Inventory', rows: [[...S.invCols, 'Region', 'AOM', 'ZRM'], ...il.map((r) => [...r.row, r.region, r.aom, r.zrm])] },
       ...requirementSheets(),
       { name: 'Filters applied', rows: [['Filter', 'Value'], ...applied, [], ['Ticket rows', tl.length], ['Inventory rows', il.length], ['Downloaded', new Date().toLocaleString('en-IN')], ['Note', 'Month filter does not apply to Inventory'], ['Requirement covers', S.reqScope === 'all' ? 'Approved + pending approval tickets' : 'Approved tickets only'], ['Duplicate tickets', S.reqDup === 'exclude' ? 'Excluded' : 'Included']] },

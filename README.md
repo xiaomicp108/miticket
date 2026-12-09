@@ -45,7 +45,9 @@ The Mi logo is loaded from Xiaomi's own image server (`i01.appmifile.com/webfile
 | Execution approval pending | EXECUTION_COMPLETED |
 | Execution rate | Execution done ÷ Approved |
 
-**ZRM** is not a column in the report. It is taken from `Approved By`; tickets that are not yet approved get the ZRM who usually approves that AOM's tickets.
+**ZRM** is read from the report's `ZRM Name` column. If a row's ZRM is blank (or the column is missing), it falls back to `Approved By`, then to the usual approver of that AOM.
+
+**AOM renames**: `AOM_ALIASES` at the top of `assets/app.js` reports one AOM name under another. Currently `Mehboob Alam` is shown as `Sourav Samanta` (dashboard, filters and downloads).
 
 **TAT** (ageing columns count the start day as day 1, matching the sheet):
 
