@@ -1,0 +1,11 @@
+{
+  "name": "miticket-daily-report",
+  "private": true,
+  "type": "module",
+  "description": "Daily email with dashboard screenshots, run by GitHub Actions",
+  "dependencies": {
+    "nodemailer": "^6.9.16",
+    "pdf-lib": "^1.17.1",
+    "playwright": "^1.49.0"
+  }
+}

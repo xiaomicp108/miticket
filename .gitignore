@@ -2,3 +2,5 @@ node_modules/
 .vercel/
 *.xlsx
 .DS_Store
+report-out/
+scripts/node_modules

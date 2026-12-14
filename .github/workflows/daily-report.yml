@@ -1,0 +1,47 @@
+name: Daily dashboard email
+
+on:
+  schedule:
+    # 03:20 UTC = 08:50 AM IST, every day. GitHub can start scheduled runs 5–30 min late.
+    - cron: '20 3 * * *'
+  workflow_dispatch: {}   # "Run workflow" button for a manual send
+
+jobs:
+  email:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install tools
+        working-directory: scripts
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Capture dashboard and send email
+        working-directory: scripts
+        env:
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          MAIL_TO: ${{ vars.MAIL_TO }}
+          MAIL_CC: ${{ vars.MAIL_CC }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          VERCEL_BYPASS_TOKEN: ${{ secrets.VERCEL_BYPASS_TOKEN }}
+          OUT_DIR: ../report-out
+        run: node daily-report.mjs
+
+      - name: Keep a copy of today's files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-report-${{ github.run_number }}
+          path: report-out/
+          retention-days: 14

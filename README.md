@@ -67,6 +67,28 @@ The Mi logo is loaded from Xiaomi's own image server (`i01.appmifile.com/webfile
 * **Ask the dashboard** chat: by default a built-in analyst answers questions about a named ZRM / AOM / VM / product / region / month (summary, good, bad, improvements, TAT, stock).
 * **Claude-powered answers (optional)**: add `ANTHROPIC_API_KEY` in Vercel → Settings → Environment Variables and redeploy. The chat badge switches to "Claude AI" and questions are answered by Claude from a summary of the filtered data (`api/chat.js`; default model `claude-sonnet-5-5`, override with `ANTHROPIC_MODEL`). Each question is a paid API call, and anyone who can open the site can use it, so keep Deployment Protection on.
 
+## Daily email (GitHub Actions)
+
+`.github/workflows/daily-report.yml` runs every day at about **8:50 AM IST** (and on demand from the Actions tab → *Daily dashboard email* → *Run workflow*). It opens the live dashboard, screenshots all five pages, and emails them in the body with two attachments: the full Excel report and a PDF of all pages. A copy of the files is kept on each run (Actions → run → Artifacts, 14 days).
+
+Set these under **Settings → Secrets and variables → Actions**:
+
+| Type | Name | Example |
+|---|---|---|
+| Variable | `DASHBOARD_URL` | `https://miticket.vercel.app` |
+| Variable | `MAIL_TO` | `a@channelplay.in, b@channelplay.in` |
+| Variable | `MAIL_CC` | optional |
+| Variable | `MAIL_FROM` | optional, e.g. `VM Dashboard <you@channelplay.in>` |
+| Secret | `SMTP_HOST` | `smtp.office365.com` (Outlook/Office 365) or `smtp.gmail.com` |
+| Secret | `SMTP_PORT` | `587` |
+| Secret | `SMTP_USER` | the sending mailbox |
+| Secret | `SMTP_PASS` | its password or app password |
+| Secret | `VERCEL_BYPASS_TOKEN` | only if Vercel Deployment Protection is on |
+
+Office 365 needs "Authenticated SMTP" enabled for the sending mailbox (ask IT). Gmail needs 2-step verification and an app password. To change the time, edit the `cron` line (it is in UTC: IST − 5:30).
+
+Test locally: `cd scripts && npm install && npx playwright install chromium && DASHBOARD_URL=https://… node daily-report.mjs --dry-run` (files and `email-preview.html` go to `report-out/`).
+
 ## Run locally
 
 ```bash
