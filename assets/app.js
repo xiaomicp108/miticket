@@ -616,9 +616,27 @@
       { k: 'short', label: 'Short', type: 'short', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''} · short`, () => (r._all ? ticketsOf(shortCells) : r._c.tickets)] },
       { k: 'cover', label: 'Coverage %', type: 'pct' },
       { k: 'status', label: 'Status', type: 'status' },
-    ], vrows, { sort: 'short', foot: vfoot });
+    ], vrows, { sort: 'short', foot: vfoot, extra: (shown) => [{ name: 'Store wise requirement', head: STORE_HEAD, rows: storeRequirementRows(shown.map((r) => r._c).filter(Boolean)) }] });
   }
 
+  // One row per VM x product x store, from the open tickets behind each requirement line
+  const STORE_HEAD = ['VM Name', 'VM Code', 'Region', 'AOM', 'ZRM', 'Store Code', 'Client Store Code', 'Store Name', 'City', 'State', 'Product',
+    'Open Tickets', 'Qty Required', 'Qty Pending Approval', 'Qty Approved', 'Oldest Ticket Date', 'Oldest Ticket Age (days)', 'Ticket IDs', 'VM Available (this product)', 'VM Stock Status'];
+  function storeRequirementRows(cells) {
+    const ci = S.cols.findIndex((c) => c.toLowerCase() === 'client store code');
+    const out = [];
+    cells.filter((c) => c.req > 0).forEach((c) => {
+      const vmStatus = c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered';
+      for (const [, ts] of groupBy(c.tickets, (t) => t.storeCode || t.store)) {
+        const t0 = ts[0];
+        const oldest = ts.map((t) => t.created).filter(Boolean).sort()[0] || null;
+        const qP = ts.filter((t) => t.pendAppr).reduce((a, t) => a + t.issues, 0), qA = ts.filter((t) => t.execPending).reduce((a, t) => a + t.issues, 0);
+        out.push([c.vm, c.vmCode, t0.region, t0.aom, t0.zrm, t0.storeCode, ci >= 0 ? clean(t0.row[ci]) : '', t0.store, t0.city, t0.state, c.product,
+          ts.length, qP + qA, qP, qA, oldest ? fdate(oldest) : '', oldest ? dayDiff(oldest, S.upto) : '', ts.map((t) => t.id).join(', '), c.bal, vmStatus]);
+      }
+    });
+    return out.sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[10]).localeCompare(String(b[10])) || b[12] - a[12]);
+  }
   function requirementSheets() {
     const R = S.req || computeRequirement();
     const head = ['Product', 'Open Tickets', 'Qty Pending Approval', 'Qty Approved', 'Total Required', 'Available with VMs', 'Available - Required', 'Short at VM Level', 'Surplus at Other VMs', 'Coverage %', 'Action'];
@@ -627,6 +645,7 @@
     return [
       { name: 'Requirement by Product', rows: [head, ...prod] },
       { name: 'Requirement by VM', rows: [['VM Name', 'VM Code', 'Region', 'AOM', 'ZRM', 'Product', 'Open Tickets', 'Required', 'Available', 'Short', 'Status'], ...vm] },
+      { name: 'Store wise requirement', rows: [STORE_HEAD, ...storeRequirementRows(R.cells)] },
     ];
   }
 
@@ -984,7 +1003,7 @@
   // ------------------------------------------------------------------ tables
   function setTable(id, cols, rows, opt) {
     const prev = TB[id];
-    TB[id] = { cols, rows, foot: opt.foot, sort: prev ? prev.sort : opt.sort, dir: prev ? prev.dir : -1, q: prev ? prev.q : '' };
+    TB[id] = { cols, rows, foot: opt.foot, extra: opt.extra, sort: prev ? prev.sort : opt.sort, dir: prev ? prev.dir : -1, q: prev ? prev.q : '' };
     drawTable(id);
   }
   function pctCell(v) {
@@ -1032,7 +1051,9 @@
     const info = [[name], [`Data updated upto ${fdate(S.upto)} · downloaded ${new Date().toLocaleString('en-IN')}`],
       [`Filters: ${applied.length ? applied.join(' | ') : 'none'}${tb.q ? ` | Search: ${tb.q}` : ''}`]];
     if (id.startsWith('tblReq')) info.push([`Tickets covered: ${S.reqScope === 'all' ? 'Approved + pending approval' : 'Approved only'} | Duplicate tickets: ${S.reqDup === 'exclude' ? 'Excluded' : 'Included'}`]);
-    downloadXlsx(`${safeName(name)}_${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: name.slice(0, 31), rows: [...info, [], head, ...rows] }]);
+    const sheets = [{ name: name.slice(0, 31), rows: [...info, [], head, ...rows] }];
+    if (tb.extra) tb.extra(tableRows(id)).forEach((x) => sheets.push({ name: x.name, rows: [...info, [], x.head, ...x.rows] }));
+    downloadXlsx(`${safeName(name)}_${new Date().toISOString().slice(0, 10)}.xlsx`, sheets);
     toast('Downloaded ' + name + ' — check your Downloads folder');
   }
   function drawTable(id) {
