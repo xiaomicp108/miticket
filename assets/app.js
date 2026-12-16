@@ -621,21 +621,30 @@
 
   // One row per VM x product x store, from the open tickets behind each requirement line
   const STORE_HEAD = ['VM Name', 'VM Code', 'Region', 'AOM', 'ZRM', 'Store Code', 'Client Store Code', 'Store Name', 'City', 'State', 'Product',
-    'Open Tickets', 'Qty Required', 'Qty Pending Approval', 'Qty Approved', 'Oldest Ticket Date', 'Oldest Ticket Age (days)', 'Ticket IDs', 'VM Available (this product)', 'VM Stock Status'];
+    'Open Tickets', 'Qty Required', 'Qty Pending Approval', 'Qty Approved', 'Covered from VM Stock', 'Short Qty', 'Store Status',
+    'Oldest Ticket Date', 'Oldest Ticket Age (days)', 'Ticket IDs', 'VM Available (this product)', 'VM Short (this product)'];
+  // The VM's available stock of a product is shared out across its open tickets:
+  // approved tickets first (ready to execute), then oldest first. Whatever is not covered
+  // is that store's short, so store rows add up exactly to the VM-level "Short".
   function storeRequirementRows(cells) {
     const ci = S.cols.findIndex((c) => c.toLowerCase() === 'client store code');
     const out = [];
     cells.filter((c) => c.req > 0).forEach((c) => {
-      const vmStatus = c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered';
+      let stock = Math.max(0, c.bal);
+      const cover = new Map();
+      c.tickets.slice().sort((a, b) => (b.execPending - a.execPending) || String(a.created || '').localeCompare(String(b.created || '')) || String(a.id).localeCompare(String(b.id)))
+        .forEach((t) => { const q = Math.min(stock, t.issues); stock -= q; cover.set(t, q); });
       for (const [, ts] of groupBy(c.tickets, (t) => t.storeCode || t.store)) {
         const t0 = ts[0];
         const oldest = ts.map((t) => t.created).filter(Boolean).sort()[0] || null;
         const qP = ts.filter((t) => t.pendAppr).reduce((a, t) => a + t.issues, 0), qA = ts.filter((t) => t.execPending).reduce((a, t) => a + t.issues, 0);
+        const req = qP + qA, cov = ts.reduce((a, t) => a + (cover.get(t) || 0), 0), short = req - cov;
         out.push([c.vm, c.vmCode, t0.region, t0.aom, t0.zrm, t0.storeCode, ci >= 0 ? clean(t0.row[ci]) : '', t0.store, t0.city, t0.state, c.product,
-          ts.length, qP + qA, qP, qA, oldest ? fdate(oldest) : '', oldest ? dayDiff(oldest, S.upto) : '', ts.map((t) => t.id).join(', '), c.bal, vmStatus]);
+          ts.length, req, qP, qA, cov, short, short === 0 ? 'Covered' : cov === 0 ? 'Short' : 'Partly short',
+          oldest ? fdate(oldest) : '', oldest ? dayDiff(oldest, S.upto) : '', ts.map((t) => t.id).join(', '), c.bal, c.short]);
       }
     });
-    return out.sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[10]).localeCompare(String(b[10])) || b[12] - a[12]);
+    return out.sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[10]).localeCompare(String(b[10])) || b[16] - a[16] || b[12] - a[12]);
   }
   function requirementSheets() {
     const R = S.req || computeRequirement();
