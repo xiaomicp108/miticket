@@ -519,14 +519,14 @@
     const vp = new Map(); // VM x product
     const cell = (vmKey, product) => {
       const k = key(vmKey, product);
-      if (!vp.has(k)) vp.set(k, { vmKey, product, tickets: [], inv: [], req: 0, bal: 0, region: {}, aom: {}, zrm: {} });
+      if (!vp.has(k)) vp.set(k, { vmKey, product, tickets: [], inv: [], req: 0, bal: 0, region: {}, aom: {}, zrm: {}, code: {} });
       return vp.get(k);
     };
-    open.forEach((t) => { const c = cell(t.vmKey, t.product); c.tickets.push(t); c.req += t.issues; bump(c.region, t.region); bump(c.aom, t.aom); bump(c.zrm, t.zrm); });
-    inv.forEach((r) => { const c = cell(r.vmKey, r.product); c.inv.push(r); c.bal += Math.max(0, r.rem); bump(c.region, r.region); bump(c.aom, r.aom); bump(c.zrm, r.zrm); });
+    open.forEach((t) => { const c = cell(t.vmKey, t.product); c.tickets.push(t); c.req += t.issues; bump(c.code, t.vmCode); bump(c.region, t.region); bump(c.aom, t.aom); bump(c.zrm, t.zrm); });
+    inv.forEach((r) => { const c = cell(r.vmKey, r.product); c.inv.push(r); c.bal += Math.max(0, r.rem); bump(c.code, r.code); bump(c.region, r.region); bump(c.aom, r.aom); bump(c.zrm, r.zrm); });
     const cells = Array.from(vp.values()).map((c) => {
       const short = Math.max(0, c.req - c.bal), surplus = Math.max(0, c.bal - c.req);
-      return { ...c, short, surplus, region: mode(c.region), aom: mode(c.aom), zrm: mode(c.zrm), vm: S.vmLabel[c.vmKey] || c.vmKey };
+      return { ...c, short, surplus, vmCode: mode(c.code), region: mode(c.region), aom: mode(c.aom), zrm: mode(c.zrm), vm: S.vmLabel[c.vmKey] || c.vmKey };
     });
     const prod = new Map();
     cells.forEach((c) => {
@@ -603,12 +603,12 @@
 
     // VM x product table (only where there is a requirement)
     const vrows = R.cells.filter((c) => c.req > 0).map((c) => ({
-      name: c.vm, region: c.region, aom: c.aom, zrm: c.zrm, product: c.product, nT: c.tickets.length, req: c.req, bal: c.bal, short: c.short, _c: c,
+      name: c.vm, vmCode: c.vmCode, region: c.region, aom: c.aom, zrm: c.zrm, product: c.product, nT: c.tickets.length, req: c.req, bal: c.bal, short: c.short, _c: c,
       cover: pct(Math.min(c.req, c.bal), c.req), status: c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered',
     }));
     const vfoot = { name: 'Total', nT: vrows.reduce((a, r) => a + r.nT, 0), req: T.req, bal: vrows.reduce((a, r) => a + r.bal, 0), short: T.short, cover, _all: true };
     setTable('tblReqVm', [
-      { k: 'name', label: 'VM Name', type: 'text' }, { k: 'region', label: 'Region', type: 'text' }, { k: 'aom', label: 'AOM', type: 'text' }, { k: 'zrm', label: 'ZRM', type: 'text' },
+      { k: 'name', label: 'VM Name', type: 'text' }, { k: 'vmCode', label: 'VM Code', type: 'text' }, { k: 'region', label: 'Region', type: 'text' }, { k: 'aom', label: 'AOM', type: 'text' }, { k: 'zrm', label: 'ZRM', type: 'text' },
       { k: 'product', label: 'Product', type: 'text' },
       { k: 'nT', label: 'Open Tickets', type: 'num', drill: (r) => [`${r.name}${r.product ? ' · ' + r.product : ''} · open tickets`, () => (r._all ? R.open : r._c.tickets)] },
       { k: 'req', label: 'Required', type: 'plain' },
@@ -623,10 +623,10 @@
     const R = S.req || computeRequirement();
     const head = ['Product', 'Open Tickets', 'Qty Pending Approval', 'Qty Approved', 'Total Required', 'Available with VMs', 'Available - Required', 'Short at VM Level', 'Surplus at Other VMs', 'Coverage %', 'Action'];
     const prod = R.products.slice().sort((a, b) => b.short - a.short).map((p) => [p.name, p.nT, p.qPend, p.qExec, p.req, p.bal, p.net, p.short, p.surplus, Math.round(p.cover * 10) / 10, p.status]);
-    const vm = R.cells.filter((c) => c.req > 0).sort((a, b) => b.short - a.short).map((c) => [c.vm, c.region, c.aom, c.zrm, c.product, c.tickets.length, c.req, c.bal, c.short, c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered']);
+    const vm = R.cells.filter((c) => c.req > 0).sort((a, b) => b.short - a.short).map((c) => [c.vm, c.vmCode, c.region, c.aom, c.zrm, c.product, c.tickets.length, c.req, c.bal, c.short, c.short === 0 ? 'Covered' : c.bal <= 0 ? 'No stock at VM' : 'Partly covered']);
     return [
       { name: 'Requirement by Product', rows: [head, ...prod] },
-      { name: 'Requirement by VM', rows: [['VM Name', 'Region', 'AOM', 'ZRM', 'Product', 'Open Tickets', 'Required', 'Available', 'Short', 'Status'], ...vm] },
+      { name: 'Requirement by VM', rows: [['VM Name', 'VM Code', 'Region', 'AOM', 'ZRM', 'Product', 'Open Tickets', 'Required', 'Available', 'Short', 'Status'], ...vm] },
     ];
   }
 
